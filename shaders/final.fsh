@@ -1,0 +1,378 @@
+#version 330 compatibility
+#include "/settings.glsl"
+
+const bool colortex0MipmapEnabled = true;
+
+uniform sampler2D colortex0;
+uniform sampler2D colortex3;
+uniform sampler2D colortex5;
+uniform sampler2D depthtex0;
+uniform sampler2D depthtex1;
+uniform sampler2D depthtex2;
+uniform sampler2D dofFocusTex;
+
+uniform mat4 gbufferProjection;
+uniform mat4 gbufferModelViewInverse;
+uniform vec3 sunPosition;
+uniform float frameTimeCounter;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform float viewWidth;
+uniform float viewHeight;
+uniform float near;
+uniform float far;
+uniform int isEyeInWater;
+uniform ivec2 eyeBrightnessSmooth;
+
+in vec2 texcoord;
+
+layout(location = 0) out vec4 color;
+
+vec3 acesToneMap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+float getIGN(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float linearizeDepth(float d) {
+    return (2.0 * near * far) / max(far + near - (d * 2.0 - 1.0) * (far - near), 0.0001);
+}
+
+// 12タップ＋ハードウェアミップマップ補間DoF（チラつき完全消滅＆負荷ほぼゼロ！）
+vec3 applyDepthOfField(vec2 uv, vec3 baseCol, float focusDist, float ign) {
+    #if DOF_STRENGTH == 0
+        return baseCol;
+    #else
+        float d0 = texture(depthtex0, uv).r;
+        float d1 = texture(depthtex1, uv).r;
+        float d2 = texture(depthtex2, uv).r;
+        if (d0 < d2 - 0.0001) return baseCol;
+
+        float effD = (d0 < d1 - 0.0001 && texture(colortex5, uv).b > 0.5) ? d1 : d0;
+        float pixDist = linearizeDepth(clamp(effD, 0.001, 0.9999));
+
+        float macroMode = 1.0 - smoothstep(5.5, 8.8, focusDist);
+
+        float closeness = 1.0 - smoothstep(1.2, 8.0, focusDist);
+        float bgBlur = smoothstep(focusDist + 0.8, focusDist + 13.0, pixDist) * (0.22 + 0.78 * closeness);
+        float fgBlurMacro = 0.0;
+        if (pixDist < focusDist - 0.4) {
+            fgBlurMacro = (1.0 - smoothstep(max(focusDist - 2.6, 0.1), max(focusDist - 0.4, 0.2), pixDist)) * 0.48;
+        }
+        float blurMacro = max(bgBlur, fgBlurMacro);
+
+        float blurFar = (1.0 - smoothstep(1.2, 6.8, pixDist)) * 0.62;
+
+        float blurAmt = mix(blurFar, blurMacro, macroMode);
+        if (blurAmt < 0.02) return baseCol;
+
+        float maxPx = 4.5;
+        #if DOF_STRENGTH == 2
+            maxPx = 8.2;
+        #elif DOF_STRENGTH == 3
+            maxPx = 14.0;
+        #endif
+
+        float blurPx = maxPx * blurAmt;
+        // ボケ半径に応じたミップマップでサンプル間の隙間とチラつきを完全に消去！
+        float mip = clamp(log2(max(blurPx * 0.36, 1.0)), 0.0, 1.75);
+
+        vec2 invRes = 1.0 / vec2(viewWidth, viewHeight);
+        vec2 radiusUV = invRes * blurPx;
+
+        const int SAMPLES = 12;
+        float startAngle = ign * 2.3999632;
+        vec3 accum = baseCol;
+        float totalWeight = 1.0;
+
+        for (int i = 0; i < SAMPLES; i++) {
+            float fi = float(i) + 0.5;
+            float r = sqrt(fi / float(SAMPLES));
+            float ang = startAngle + fi * 2.3999632;
+            vec2 off = vec2(cos(ang), sin(ang)) * r * radiusUV;
+            vec2 sUV = clamp(uv + off, 0.002, 0.998);
+
+            float sd0 = texture(depthtex0, sUV).r;
+            float sd2 = texture(depthtex2, sUV).r;
+            if (sd0 < sd2 - 0.0001) continue;
+
+            vec3 sCol = textureLod(colortex0, sUV, mip).rgb;
+            float sLuma = dot(sCol, vec3(0.2126, 0.7152, 0.0722));
+            float bokehWeight = 1.0 + clamp(sLuma * 0.32, 0.0, 2.0);
+
+            accum += sCol * bokehWeight;
+            totalWeight += bokehWeight;
+        }
+        return accum / totalWeight;
+    #endif
+}
+
+void evalLensTeardrop(vec2 dp, float r, bool teardrop, inout vec2 outNorm, inout float outMask) {
+    if (r <= 0.004) return;
+    vec2 s = dp;
+    if (teardrop) {
+        float yn = clamp(dp.y / r, -1.0, 1.0);
+        s.x *= mix(0.92, 1.32, smoothstep(-0.6, 0.85, yn));
+        s.y *= mix(1.05, 0.72, smoothstep(-0.2, 0.90, yn));
+    }
+    float d = length(s);
+    if (d < r) {
+        float m = 1.0 - smoothstep(r * 0.74, r, d);
+        if (m > outMask) {
+            outMask = m;
+            outNorm = s / r;
+        }
+    }
+}
+
+vec3 evalCameraCrystalDrops(vec2 uv, float t, float aspect, float edgeMask, float thunder) {
+    vec2 aUV = vec2(uv.x * aspect, uv.y);
+    vec2 outNorm = vec2(0.0);
+    float outMask = 0.0;
+
+    vec2 grid1 = vec2(3.8, 1.3);
+    vec2 st1 = aUV * grid1;
+    st1.y += t * (0.20 + thunder * 0.12);
+    vec2 id1 = floor(st1);
+    vec2 gv1 = fract(st1) - 0.5;
+    vec2 rnd1 = hash22(id1 + 31.7);
+
+    if (rnd1.x > 0.36) {
+        float w = aUV.y * 5.0 + rnd1.y * 6.28;
+        float x = (rnd1.x - 0.5) * 0.66;
+        x += (0.33 - abs(x)) * sin(2.0 * w) * pow(sin(w), 4.0) * 0.32;
+
+        float ty = t * (0.62 + thunder * 0.24) + rnd1.y * 6.28;
+        float y = -sin(ty + sin(ty + sin(ty) * 0.5)) * 0.35;
+
+        float invRatio = grid1.y / grid1.x;
+        vec2 dp1 = vec2(gv1.x - x, (gv1.y - y) * invRatio);
+        evalLensTeardrop(dp1, 0.072 * (0.75 + 0.45 * rnd1.y), true, outNorm, outMask);
+
+        float trailDist = gv1.y - y;
+        if (trailDist > 0.05 && trailDist < 0.34) {
+            float subY = fract(aUV.y * 14.0) - 0.5;
+            vec2 tp = vec2(gv1.x - x, subY * (grid1.y / 14.0) * invRatio);
+            float tFade = smoothstep(0.05, 0.10, trailDist) * (1.0 - smoothstep(0.18, 0.34, trailDist));
+            evalLensTeardrop(tp, 0.022 * tFade, false, outNorm, outMask);
+        }
+    }
+
+    vec2 st2 = aUV * 6.8;
+    vec2 id2 = floor(st2);
+    vec2 gv2 = fract(st2) - 0.5;
+    vec2 rnd2 = hash22(id2 + 83.1);
+    float speed2 = 0.11 + rnd2.x * 0.09;
+    float cId2 = floor(t * speed2 + rnd2.y * 10.0);
+    float cyc2 = fract(t * speed2 + rnd2.y * 10.0);
+    vec2 pRnd2 = hash22(id2 + cId2 * 19.3);
+
+    if (pRnd2.x > 0.48) {
+        vec2 sp = gv2 - (pRnd2 - 0.5) * 0.56;
+        float life = smoothstep(0.0, 0.14, cyc2) * (1.0 - smoothstep(0.62, 1.0, cyc2));
+        float r2 = (0.085 + rnd2.y * 0.055) * life;
+        evalLensTeardrop(sp, r2, false, outNorm, outMask);
+    }
+
+    return vec3(outNorm, outMask * edgeMask);
+}
+
+vec3 computeSunLensFlare(vec2 uv) {
+    #ifndef ENABLE_LENS_FLARE
+        return vec3(0.0);
+    #else
+        if (isEyeInWater == 1 || sunPosition.z >= 0.0) return vec3(0.0);
+
+        vec3 sunDir = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+        float sunVisWeather = smoothstep(-0.04, 0.12, sunDir.y) * clamp(1.0 - rainStrength * 0.95 - thunderStrength, 0.0, 1.0);
+        if (sunVisWeather < 0.01) return vec3(0.0);
+
+        vec4 sunClip = gbufferProjection * vec4(sunPosition, 1.0);
+        if (sunClip.w <= 0.0) return vec3(0.0);
+        vec2 sunUV = (sunClip.xy / sunClip.w) * 0.5 + 0.5;
+        if (sunUV.x < -0.25 || sunUV.x > 1.25 || sunUV.y < -0.25 || sunUV.y > 1.25) return vec3(0.0);
+
+        float occl = 0.0;
+        vec2 stepOff = vec2(0.008, 0.014);
+        occl += step(0.9995, texture(depthtex1, clamp(sunUV, 0.0, 1.0)).r);
+        occl += step(0.9995, texture(depthtex1, clamp(sunUV + vec2( stepOff.x, 0.0), 0.0, 1.0)).r);
+        occl += step(0.9995, texture(depthtex1, clamp(sunUV + vec2(-stepOff.x, 0.0), 0.0, 1.0)).r);
+        occl += step(0.9995, texture(depthtex1, clamp(sunUV + vec2(0.0,  stepOff.y), 0.0, 1.0)).r);
+        occl += step(0.9995, texture(depthtex1, clamp(sunUV + vec2(0.0, -stepOff.y), 0.0, 1.0)).r);
+        occl *= 0.2;
+        if (occl < 0.01) return vec3(0.0);
+
+        float aspect = viewWidth / max(viewHeight, 1.0);
+        vec2 aspectVec = vec2(aspect, 1.0);
+        vec2 axis = vec2(0.5) - sunUV;
+
+        float sunset = clamp(1.0 - abs(sunDir.y - 0.05) / 0.24, 0.0, 1.0);
+        vec3 baseTint = mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.48, 0.18), sunset);
+
+        vec3 flare = vec3(0.0);
+        float d1 = length((uv - (sunUV + axis * 0.55)) * aspectVec);
+        flare += baseTint * vec3(1.0, 0.85, 0.65) * (1.0 - smoothstep(0.01, 0.085, d1)) * 0.08;
+
+        float d2 = length((uv - (sunUV + axis * 1.25)) * aspectVec);
+        float ring2 = 1.0 - smoothstep(0.0, 0.032, abs(d2 - 0.075));
+        flare += vec3(0.55, 0.82, 1.0) * ring2 * 0.038;
+
+        float d3 = length((uv - (sunUV + axis * 1.65)) * aspectVec);
+        flare += vec3(1.0, 0.62, 0.32) * (1.0 - smoothstep(0.005, 0.055, d3)) * 0.065;
+
+        vec2 relSun = (uv - sunUV) * aspectVec;
+        float streak = exp(-abs(relSun.y) * 55.0) * exp(-abs(relSun.x) * 3.8);
+        flare += baseTint * streak * 0.12;
+
+        float edgeFade = smoothstep(0.0, 0.25, 1.0 - length(sunUV - 0.5));
+        return flare * occl * sunVisWeather * (0.35 + 0.65 * edgeFade);
+    #endif
+}
+
+void main() {
+    vec2 invRes = 1.0 / vec2(viewWidth, viewHeight);
+    float aspect = viewWidth / max(viewHeight, 1.0);
+    float ign = getIGN(gl_FragCoord.xy);
+
+    vec4 camState = texelFetch(dofFocusTex, ivec2(0, 0), 0);
+    float focusDist = (camState.r >= 0.5 && camState.r <= 12.5) ? camState.r : 11.5;
+    float eyeExposure = 1.06;
+    float darkAdapt = 0.0;
+    #if EYE_ADAPTATION > 0
+        if (camState.g >= 0.25 && camState.g <= 5.0) {
+            eyeExposure = camState.g;
+            darkAdapt = clamp(camState.b, 0.0, 1.0);
+        }
+    #endif
+
+    vec2 sampleUV = texcoord;
+    float lensDropMask = 0.0;
+    vec2 lensDropNorm = vec2(0.0);
+
+    #ifdef ENABLE_LENS_DROPS
+        float outdoorFactor = smoothstep(228.0, 239.2, float(eyeBrightnessSmooth.y));
+        float lensWet = rainStrength * outdoorFactor * float(isEyeInWater == 0);
+        if (lensWet > 0.01) {
+            vec2 pCentered = (texcoord - 0.5) * 2.0;
+            float edgeMask = smoothstep(0.58, 0.98, length(pCentered * vec2(0.84, 1.0))) * lensWet;
+            if (edgeMask > 0.005) {
+                vec3 ld = evalCameraCrystalDrops(texcoord, frameTimeCounter, aspect, edgeMask, thunderStrength);
+                lensDropNorm = ld.xy;
+                lensDropMask = ld.z;
+                sampleUV = clamp(texcoord - lensDropNorm * 0.026, 0.002, 0.998);
+            }
+        }
+    #endif
+
+    vec3 cM  = texture(colortex0, texcoord).rgb;
+    vec3 cNW = texture(colortex0, texcoord + vec2(-invRes.x, -invRes.y)).rgb;
+    vec3 cNE = texture(colortex0, texcoord + vec2( invRes.x, -invRes.y)).rgb;
+    vec3 cSW = texture(colortex0, texcoord + vec2(-invRes.x,  invRes.y)).rgb;
+    vec3 cSE = texture(colortex0, texcoord + vec2( invRes.x,  invRes.y)).rgb;
+
+    vec3 lumaW = vec3(0.299, 0.587, 0.114);
+    float lM  = dot(cM, lumaW);
+    float lNW = dot(cNW, lumaW);
+    float lNE = dot(cNE, lumaW);
+    float lSW = dot(cSW, lumaW);
+    float lSE = dot(cSE, lumaW);
+
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float contrast = lMax - lMin;
+
+    vec3 col = cM;
+    if (contrast > max(0.06, lMax * 0.14)) {
+        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+        float dirLen = length(dir);
+        if (dirLen > 0.001) {
+            dir = clamp(dir / dirLen, -1.0, 1.0) * invRes * 0.85;
+            vec3 cA = texture(colortex0, texcoord + dir).rgb;
+            vec3 cB = texture(colortex0, texcoord - dir).rgb;
+            col = mix(cM, (cA + cB) * 0.5, 0.42);
+        }
+    }
+
+    col = applyDepthOfField(texcoord, col, focusDist, ign);
+
+    if (lensDropMask > 0.02) {
+        float nZ = sqrt(max(1.0 - dot(lensDropNorm, lensDropNorm), 0.05));
+        vec3 sphereN = normalize(vec3(lensDropNorm, nZ));
+
+        vec3 r0 = texture(colortex0, sampleUV).rgb;
+        vec3 r1 = texture(colortex0, clamp(sampleUV + vec2( invRes.x * 1.4,  invRes.y * 1.4), 0.002, 0.998)).rgb;
+        vec3 r2 = texture(colortex0, clamp(sampleUV + vec2(-invRes.x * 1.4,  invRes.y * 1.4), 0.002, 0.998)).rgb;
+        vec3 r3 = texture(colortex0, clamp(sampleUV + vec2( invRes.x * 1.4, -invRes.y * 1.4), 0.002, 0.998)).rgb;
+        vec3 r4 = texture(colortex0, clamp(sampleUV + vec2(-invRes.x * 1.4, -invRes.y * 1.4), 0.002, 0.998)).rgb;
+        vec3 refracted = r0 * 0.44 + (r1 + r2 + r3 + r4) * 0.14;
+
+        float rad = length(lensDropNorm);
+        float bottomShadow = 1.0 - smoothstep(0.55, 0.98, rad) * smoothstep(-0.1, 0.85, -lensDropNorm.y) * 0.30;
+        float caustic = smoothstep(0.10, 0.85, -lensDropNorm.y) * 0.24;
+        float specDot = pow(max(dot(sphereN, normalize(vec3(-0.35, 0.55, 0.75))), 0.0), 48.0);
+        vec3 envTint = max(refracted * 1.6, vec3(0.035, 0.05, 0.08));
+
+        vec3 dropColor = refracted * (bottomShadow + caustic) + envTint * specDot * 0.55;
+        col = mix(col, dropColor, lensDropMask);
+    }
+
+    #ifdef ENABLE_BLOOM
+        col += texture(colortex3, sampleUV).rgb * 0.22;
+    #endif
+    col += computeSunLensFlare(texcoord);
+
+    col *= eyeExposure;
+
+    if (darkAdapt > 0.01) {
+        float pixLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float shadowMask = 1.0 - smoothstep(0.02, 0.22, pixLuma);
+        vec3 rodVision = vec3(pixLuma * 0.86, pixLuma * 0.96, pixLuma * 1.15);
+        col = mix(col, rodVision, darkAdapt * shadowMask * 0.22);
+    }
+
+    col = acesToneMap(col);
+
+    float contrastPow = 1.0;
+    #if CONTRAST_LEVEL == 0
+        contrastPow = 0.88;
+    #elif CONTRAST_LEVEL == 2
+        contrastPow = 1.15;
+    #elif CONTRAST_LEVEL == 3
+        contrastPow = 1.32;
+    #endif
+    if (abs(contrastPow - 1.0) > 0.001) {
+        col = clamp(pow(max(col / 0.18, vec3(0.0)), vec3(contrastPow)) * 0.18, 0.0, 1.0);
+    }
+
+    col *= vec3(1.025, 1.008, 0.975);
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    float sat = 1.14;
+    #if VIBRANCE_LEVEL == 0
+        sat = 1.02;
+    #elif VIBRANCE_LEVEL == 2
+        sat = 1.28;
+    #endif
+    col = mix(vec3(luma), col, sat);
+
+    vec2 centered = texcoord - 0.5;
+    float vig = 1.0 - dot(centered, centered) * 0.22;
+    col *= clamp(vig, 0.0, 1.0);
+
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    col += (ign - 0.5) / 255.0;
+
+    color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}

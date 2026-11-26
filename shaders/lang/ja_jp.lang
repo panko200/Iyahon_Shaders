@@ -1,0 +1,107 @@
+screen.LIGHTING=光・影・光源の設定
+screen.SKY_WEATHER=空・雲・天候・オーロラ
+screen.WATER_CAMERA=水・カメラ・被写界深度
+screen.PBR_RP=リソースパック・PBR (ノーマルマップ)
+
+option.shadowMapResolution=影の解像度
+option.shadowMapResolution.comment=影のくっきり具合。高いほど綺麗ですが少し重くなります。
+option.shadowDistance=影の描画距離
+option.shadowDistance.comment=どれくらい遠くまでリアルタイムの影を落とすか。
+option.CAVE_DARKNESS=洞窟・暗所の深さ
+option.CAVE_DARKNESS.comment=光源がない暗闇の暗さ。深いほど松明や暗順応・明順応がドラマチックになります。
+value.CAVE_DARKNESS.0=明るめ (見やすい)
+value.CAVE_DARKNESS.1=標準
+value.CAVE_DARKNESS.2=リアルな深い闇
+
+option.ENABLE_SSAO=環境遮蔽 (SSAO)
+option.ENABLE_SSAO.comment=ブロックの角や隙間に立体的な陰影をつけます。
+option.VOLUMETRIC_FOG=3Dボリューメトリックフォグ
+option.VOLUMETRIC_FOG.comment=3D空間に漂う立体霧。太陽光・雲の切れ間・松明や魂のランタンの色を霧が散乱します。
+value.VOLUMETRIC_FOG.0=オフ
+value.VOLUMETRIC_FOG.1=控えめ
+value.VOLUMETRIC_FOG.2=標準
+value.VOLUMETRIC_FOG.3=濃霧 (シネマティック)
+
+option.ENABLE_GODRAYS=ゴッドレイ (光の筋)
+option.ENABLE_GODRAYS.comment=森や雲の切れ間から太陽の光芒が霧の中へ差し込みます。
+option.ENABLE_VOXEL_LIGHT=ワールド設置の色付き光源 (3Dボクセル)
+option.ENABLE_VOXEL_LIGHT.comment=地面や壁に置いた魂の松明(蒼)・アメジスト(紫)・溶岩(赤)等が本物の色で周囲を照らします。
+option.ENABLE_DYNAMIC_LIGHT=色別ダイナミック手持ち光源
+option.ENABLE_DYNAMIC_LIGHT.comment=手に持った松明(橙)・魂のランタン(蒼)・溶岩バケツ(赤)等で周囲が光ります。
+option.ENABLE_BLOOM=ブルーム (光の溢れ)
+option.ENABLE_BLOOM.comment=太陽・松明・溶岩・オーロラがふわっと輝きます。
+
+option.CLOUD_LAYERS=立体ボリューム雲
+option.CLOUD_LAYERS.comment=3D立体雲の層数。空へ飛ぶと雲を突き抜けて雲海を見下ろせます。
+value.CLOUD_LAYERS.0=オフ
+value.CLOUD_LAYERS.1=低層のみ (軽量)
+value.CLOUD_LAYERS.2=3層すべて (標準)
+
+option.GIANT_CLOUDS=巨大な入道雲 (雄大積雲)
+option.GIANT_CLOUDS.comment=底が重く暗く、上空475mまでモクモクとそびえ立つ巨大な入道雲が出現します。
+value.GIANT_CLOUDS.0=オフ
+value.GIANT_CLOUDS.1=たまに出現 (標準)
+value.GIANT_CLOUDS.2=夏空モクモク (多め)
+
+option.CLOUD_SHADOW_STRENGTH=雲の影 (大地＆海面)
+option.CLOUD_SHADOW_STRENGTH.comment=空の雲と連動して大地や海の上を巨大な雲の影がゆっくり流れます。
+value.CLOUD_SHADOW_STRENGTH.0=オフ
+value.CLOUD_SHADOW_STRENGTH.1=控えめ
+value.CLOUD_SHADOW_STRENGTH.2=クッキリ (標準)
+
+option.AURORA_MODE=夜のオーロラ (極光)
+option.AURORA_MODE.comment=寒いバイオームの晴れた夜空に縦に揺らめく光のカーテンが出現します。
+value.AURORA_MODE.0=オフ
+value.AURORA_MODE.1=寒いバイオーム限定
+value.AURORA_MODE.2=全バイオーム (鑑賞用)
+
+option.ENABLE_LENS_DROPS=カメラレンズ水滴
+option.ENABLE_LENS_DROPS.comment=雨の屋外に出ると画面の端っこに水滴が付着し、屋根の下で乾きます。
+option.ENABLE_GLASS_DROPS=窓ガラスの水滴
+option.ENABLE_GLASS_DROPS.comment=雨の日に外気に面した色付きガラス・板ガラスに屈折水滴が垂れます。
+option.ENABLE_PUDDLES=雨の水たまり反射＆波紋
+option.ENABLE_PUDDLES.comment=雨天時に地面に水たまりができ、景色を反射して雨粒の波紋が広がります。
+
+option.ENABLE_WATER_SSR=水面のリアル反射 (SSR)
+option.ENABLE_WATER_SSR.comment=山・木・溶岩・雲・オーロラを波打つ水面にリアルタイム映り込みさせます。
+option.DOF_STRENGTH=被写界深度 (DoF)
+option.DOF_STRENGTH.comment=手前7m以内を見ると奥がボケ、遠くを見ると奥全体がくっきり(手前のみボケ)になります。
+value.DOF_STRENGTH.0=オフ
+value.DOF_STRENGTH.1=弱め
+value.DOF_STRENGTH.2=標準
+value.DOF_STRENGTH.3=映画風 (強め)
+
+option.EYE_ADAPTATION=暗順応・明順応 (自動露出)
+option.EYE_ADAPTATION.comment=洞窟から外へ出た瞬間の眩しさ(明順応)と、暗闇に数秒かけて目が慣れる感覚(暗順応)を再現します。
+value.EYE_ADAPTATION.0=オフ
+value.EYE_ADAPTATION.1=控えめ
+value.EYE_ADAPTATION.2=標準
+value.EYE_ADAPTATION.3=ドラマチック (強め)
+
+option.ENABLE_LENS_FLARE=太陽レンズフレア
+option.ENABLE_LENS_FLARE.comment=太陽を見たときに淡い光のリングとゴーストが出ます。
+option.CONTRAST_LEVEL=コントラスト
+option.CONTRAST_LEVEL.comment=明暗のメリハリを調整します。上げるほど影が深く締まり映画的になります。
+value.CONTRAST_LEVEL.0=柔らかめ
+value.CONTRAST_LEVEL.1=標準
+value.CONTRAST_LEVEL.2=くっきり (おすすめ)
+value.CONTRAST_LEVEL.3=シネマティック濃密
+
+option.VIBRANCE_LEVEL=色の鮮やかさ
+value.VIBRANCE_LEVEL.0=控えめ (リアル)
+value.VIBRANCE_LEVEL.1=標準
+value.VIBRANCE_LEVEL.2=鮮やか (アニメ風)
+
+option.PBR_FORMAT=PBRリソースパック規格
+option.PBR_FORMAT.comment=ノーマルマップ(_n)・スペキュラマップ(_s)入りリソースパックの読み込み規格。
+value.PBR_FORMAT.0=オフ
+value.PBR_FORMAT.1=LabPBR 1.3 (最新標準)
+value.PBR_FORMAT.2=oldPBR (SEUS互換)
+
+option.NORMAL_STRENGTH=ノーマルマップの凹凸の強さ
+value.NORMAL_STRENGTH.0=控えめ
+value.NORMAL_STRENGTH.1=標準
+value.NORMAL_STRENGTH.2=くっきり
+
+option.ENABLE_POM=パララックス立体視差 (POM)
+option.ENABLE_POM.comment=高さマップ入りのリソースパックで、ブロックの凹凸を本当に立体的に飛び出させます。
