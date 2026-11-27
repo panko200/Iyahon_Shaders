@@ -104,7 +104,6 @@ void main() {
             const float INV_S = 1.0 / 12.0;
             float ign = getIGN(gl_FragCoord.xy);
             vec3 drift = vec3(frameTimeCounter * 0.35, frameTimeCounter * 0.12, -frameTimeCounter * 0.25);
-            vec3 camBlockFloor = floor(cameraPosition);
 
             vec3 inScatter = vec3(0.0);
             float transmittance = 1.0;
@@ -124,9 +123,9 @@ void main() {
                 float sigma = 0.0032 * vfSetting * (0.25 + 0.95 * islandBand) * mix(0.4, 1.7, n3);
 
                 vec3 voxelGlow = vec3(0.0);
-                if (dMid < 31.0) {
+                if (dMid < 31.0 * getVoxelScale()) {
                     #ifdef ENABLE_VOXEL_LIGHT
-                        vec3 vPosF = worldP - camBlockFloor + vec3(32.0);
+                        vec3 vPosF = worldToVoxelPosF(worldP, cameraPosition);
                         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
                             vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
                             voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.4)) * (0.45 + 0.9 * n3) * smoothstep(0.6, 2.5, dMid) * 0.95;

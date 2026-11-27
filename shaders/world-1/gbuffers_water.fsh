@@ -38,7 +38,7 @@ in vec4 glcolor;
 in vec3 worldNormal;
 in vec3 worldBitangent;
 in vec3 worldPos;
-in vec3 rawWorldPosOut;
+in vec3 rawPlayerPosOut;
 in vec3 playerPosOut;
 in vec3 viewPosOut;
 in float isWater;
@@ -147,7 +147,13 @@ vec3 sampleSkyAndCloudReflection(vec3 wPos, vec3 reflectDir, vec3 lightDir, vec3
 
     vec3 skyRefl = mix(nightSky, mix(daySky, sunsetSky, sunsetFactor), dayFactor);
     skyRefl = mix(skyRefl, pow(max(fogColor, vec3(0.0)), vec3(2.2)), horiz * 0.45);
-    skyRefl += vec3(1.0, 0.44, 0.14) * pow(max(dot(reflectDir, sunDir), 0.0), 4.0) * sunsetFactor * (1.0 - rain) * 0.85;
+    float reflSunDot = max(dot(reflectDir, sunDir), 0.0);
+    float reflLightDot = max(dot(reflectDir, lightDir), 0.0);
+    float clearRefl = clamp(1.0 - rain * 0.85 - thunder * 0.5, 0.0, 1.0);
+    skyRefl += vec3(1.0, 0.46, 0.14) * pow(reflSunDot, 4.0) * sunsetFactor * clearRefl * 1.15;
+    skyRefl += mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.54, 0.22), sunsetFactor)
+             * pow(reflSunDot, 32.0) * smoothstep(-0.08, 0.12, sunDir.y) * clearRefl * 1.45;
+    skyRefl += vec3(0.48, 0.68, 1.0) * pow(reflLightDot, 36.0) * (1.0 - dayFactor) * clearRefl * 0.52;
     skyRefl = mix(skyRefl, vec3(0.08, 0.10, 0.14) * (0.20 + 0.80 * dayFactor), rain * 0.78);
     skyRefl = mix(skyRefl, vec3(0.020, 0.026, 0.040) * (0.25 + 0.75 * dayFactor), thunder * 0.85);
 
@@ -216,13 +222,13 @@ vec3 getVoxelBlockLightTint(vec3 wPos, vec3 wNormal) {
     #ifndef ENABLE_VOXEL_LIGHT
         return defaultTint;
     #else
-        vec3 vPosF = (wPos + wNormal * 0.45) - floor(cameraPosition) + vec3(32.0);
+        vec3 vPosF = worldToVoxelPosF(wPos + wNormal * 0.50, cameraPosition);
         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
             vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
             if (vPeak > 0.002) {
                 vec3 normCol = vRGB / vPeak;
-                float edgeFade = 1.0 - smoothstep(23.0, 30.5, length(vPosF - vec3(32.0)));
+                float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
                 float blend = smoothstep(0.002, 0.04, vPeak) * edgeFade;
                 return mix(defaultTint, normCol, blend);
             }
@@ -387,7 +393,11 @@ void addSimplexWaveLayer(vec2 p, float angle, vec2 scale, vec2 drift, float amp,
     hSum += (n.x * 0.5 + 0.5) * amp;
 }
 
-vec2 computeStillOceanGrad(vec2 p, float t, float rain, float thunder, float viewDist, out float waveHeight, out float windPatch) {
+float aaWaveLayer(float maxFreq, float pxFootprint) {
+    return smoothstep(0.58, 0.14, maxFreq * pxFootprint);
+}
+
+vec2 computeStillOceanGrad(vec2 p, float t, float rain, float thunder, float viewDist, float pxFootprint, out float waveHeight, out float windPatch) {
     float chop = 1.0 + rain * 0.45 + thunder * 1.15;
     float spd  = 1.0 + rain * 0.20 + thunder * 0.45;
     float wt   = t * spd;
@@ -401,50 +411,64 @@ vec2 computeStillOceanGrad(vec2 p, float t, float rain, float thunder, float vie
     float midFade  = 1.0 - smoothstep(45.0, 160.0, viewDist);
     float fineFade = 1.0 - smoothstep(14.0, 62.0, viewDist);
 
-    addSimplexWaveLayer(p, 0.35, vec2(0.12, 0.31), vec2(wt * 0.14, wt * 0.38), 0.135, grad, hSum);
-    vec2 warp1 = p + grad * 3.8;
-    addSimplexWaveLayer(warp1, -0.32, vec2(0.24, 0.62), vec2(-wt * 0.18, wt * 0.56), 0.078, grad, hSum);
-    vec2 warp2 = p - grad * 2.2;
-    addSimplexWaveLayer(warp2, 0.62, vec2(0.54, 1.38), vec2(wt * 0.32, -wt * 0.78), 0.036 * (0.45 + 0.55 * midFade), grad, hSum);
+    addSimplexWaveLayer(p, 0.28, vec2(0.14, 0.24), vec2(wt * 0.14, wt * 0.34), 0.105, grad, hSum);
+    vec2 warp1 = p + grad * 1.25;
+    addSimplexWaveLayer(warp1, -0.48, vec2(0.28, 0.46), vec2(-wt * 0.18, wt * 0.48), 0.052 * aaWaveLayer(0.46, pxFootprint), grad, hSum);
+    vec2 warp2 = p - grad * 0.70;
+    addSimplexWaveLayer(warp2, 0.96, vec2(0.58, 0.95), vec2(wt * 0.28, -wt * 0.62), 0.021 * (0.40 + 0.60 * midFade) * aaWaveLayer(0.95, pxFootprint), grad, hSum);
     if (midFade > 0.02) {
-        addSimplexWaveLayer(p + grad * 0.9, -0.58, vec2(1.25, 2.85), vec2(-wt * 0.55, wt * 1.15), 0.0165 * midFade, grad, hSum);
+        addSimplexWaveLayer(p + grad * 0.45, -1.18, vec2(1.22, 1.95), vec2(-wt * 0.46, wt * 0.88), 0.0072 * midFade * aaWaveLayer(1.95, pxFootprint), grad, hSum);
     }
     if (fineFade > 0.02) {
-        addSimplexWaveLayer(p, 0.18, vec2(2.80, 5.60), vec2(wt * 0.85, wt * 1.55), 0.0072 * fineFade, grad, hSum);
+        addSimplexWaveLayer(p, 0.52, vec2(2.35, 3.60), vec2(wt * 0.68, wt * 1.15), 0.0024 * fineFade * aaWaveLayer(3.60, pxFootprint), grad, hSum);
     }
 
     float distPatchBlend = smoothstep(8.0, 38.0, viewDist);
     grad *= chop * mix(1.0, windPatch, distPatchBlend);
-    waveHeight = clamp(hSum * 3.8, 0.0, 1.0);
+    waveHeight = clamp(hSum * 4.4, 0.0, 1.0);
     return grad;
 }
 
-vec2 computeFlowingStreamGrad(vec2 p, vec2 flowDir, float slopeLen, float t, out float flowH, out float rapidsFoam) {
-    vec2 flowSide = vec2(-flowDir.y, flowDir.x);
-    float along  = dot(p, flowDir);
-    float across = dot(p, flowSide);
+vec2 computeFlowingStreamGrad(vec2 p, vec2 flowDir, float slopeLen, float t, float pxFootprint, out float flowH, out float rapidsFoam) {
+    float cycle = t * 0.85;
+    float ph0 = fract(cycle);
+    float ph1 = fract(cycle + 0.5);
+    float blend = abs(2.0 * ph0 - 1.0);
 
-    float flowSpeed = mix(1.5, 3.6, clamp(slopeLen * 3.8, 0.0, 1.0));
+    float travel = mix(1.35, 2.45, clamp(slopeLen * 2.8, 0.0, 1.0));
+    vec2 p0 = p - flowDir * (ph0 * travel);
+    vec2 p1 = p - flowDir * (ph1 * travel);
 
-    vec2 s1 = vec2(0.72, 2.55);
-    vec3 n1 = snoiseDeriv(vec2(along * s1.x - t * flowSpeed, across * s1.y));
-    vec2 g1 = flowDir * (n1.y * s1.x) + flowSide * (n1.z * s1.y);
+    float ax = flowDir.x * flowDir.x;
+    float az = flowDir.y * flowDir.y;
+    vec2 sX = vec2(0.75, 1.85);
+    vec2 sZ = vec2(1.85, 0.75);
 
-    vec2 s2 = vec2(1.55, 4.40);
-    vec3 n2 = snoiseDeriv(vec2((along + n1.x * 0.26) * s2.x - t * flowSpeed * 1.35, (across + n1.z * 0.16) * s2.y));
-    vec2 g2 = flowDir * (n2.y * s2.x) + flowSide * (n2.z * s2.y);
+    vec3 n0X = snoiseDeriv(p0 * sX);
+    vec3 n0Z = snoiseDeriv(p0 * sZ);
+    float v0 = n0X.x * ax + n0Z.x * az;
+    vec2 g0 = (n0X.yz * sX) * ax + (n0Z.yz * sZ) * az;
 
-    vec2 s3 = vec2(3.10, 7.20);
-    vec3 n3 = snoiseDeriv(vec2(along * s3.x - t * flowSpeed * 1.70, across * s3.y + 3.1));
-    vec2 g3 = flowDir * (n3.y * s3.x) + flowSide * (n3.z * s3.y);
+    vec3 n1X = snoiseDeriv(p1 * sX + vec2(17.3, 31.7));
+    vec3 n1Z = snoiseDeriv(p1 * sZ + vec2(17.3, 31.7));
+    float v1 = n1X.x * ax + n1Z.x * az;
+    vec2 g1 = (n1X.yz * sX) * ax + (n1Z.yz * sZ) * az;
 
-    flowH = clamp((n1.x * 0.5 + 0.5) * 0.55 + (n2.x * 0.5 + 0.5) * 0.45, 0.0, 1.0);
+    float vA = mix(v0, v1, blend);
+    vec2 gA = mix(g0, g1, blend);
 
-    float steepness = smoothstep(0.14, 0.38, slopeLen);
-    float streakNoise = (n1.x * 0.5 + 0.5) * 0.55 + (n2.x * 0.5 + 0.5) * 0.45;
-    rapidsFoam = smoothstep(0.56, 0.88, streakNoise) * steepness * 0.45;
+    float aaB = aaWaveLayer(2.60, pxFootprint);
+    vec3 m0 = snoiseDeriv(p0 * 2.60 + vec2(5.1, 9.7));
+    vec3 m1 = snoiseDeriv(p1 * 2.60 + vec2(23.4, 13.9));
+    float vB = mix(m0.x, m1.x, blend);
+    vec2 gB = mix(m0.yz, m1.yz, blend) * (2.60 * aaB);
 
-    return g1 * 0.042 + g2 * 0.022 + g3 * 0.009;
+    flowH = clamp((vA * 0.5 + 0.5) * 0.65 + (vB * 0.5 + 0.5) * 0.35, 0.0, 1.0);
+
+    float steepness = smoothstep(0.20, 0.48, slopeLen);
+    rapidsFoam = smoothstep(0.68, 0.94, flowH) * steepness * 0.20;
+
+    return gA * 0.038 + gB * 0.014;
 }
 
 float causticsCell(vec2 p, float t) {
@@ -484,22 +508,23 @@ vec3 computePrismCaustics(vec2 xz, float t) {
     return pow(clamp(prism, 0.0, 1.2), vec3(1.5)) * 0.55;
 }
 
-vec4 traceWaterSSR(vec3 viewPos, vec3 viewNormal) {
+vec4 traceWaterSSR(vec3 viewPos, vec3 viewNormal, vec3 geomViewN, float waterPlayerY, float viewDist, bool rejectBelowSurface) {
     #ifndef ENABLE_WATER_SSR
         return vec4(0.0);
     #else
         vec3 viewDir = normalize(viewPos);
         vec3 reflDir = reflect(viewDir, viewNormal);
-        if (reflDir.z > 0.25) return vec4(0.0);
+        if (reflDir.z > 0.06) return vec4(0.0);
+        float zFade = 1.0 - smoothstep(-0.20, 0.06, reflDir.z);
 
-        vec3 rayPos = viewPos + viewNormal * 0.05;
+        vec3 rayPos = viewPos + geomViewN * max(0.035, viewDist * 0.004);
         vec3 prevPos = rayPos;
-        float stepSize = 0.48;
+        float stepSize = clamp(viewDist * 0.030, 0.07, 0.42);
 
-        for (int i = 0; i < 32; i++) {
+        for (int i = 0; i < 36; i++) {
             prevPos = rayPos;
             rayPos += reflDir * stepSize;
-            stepSize *= 1.15;
+            stepSize *= 1.14;
 
             vec4 proj = gbufferProjection * vec4(rayPos, 1.0);
             if (proj.w <= 0.0) break;
@@ -534,11 +559,15 @@ vec4 traceWaterSSR(vec3 viewPos, vec3 viewNormal) {
                 if (hitDepth >= 0.999) continue;
                 vec4 sView = gbufferProjectionInverse * vec4(vec3(hitUV, hitDepth) * 2.0 - 1.0, 1.0);
                 float actualZ = sView.z / sView.w;
-                float thickness = max(1.2, stepSize * 1.65);
+                float thickness = max(0.38, stepSize * 1.40);
 
-                if (actualZ - hi.z < thickness && actualZ - hi.z > -0.35) {
+                if (actualZ - hi.z < thickness && actualZ - hi.z > -0.25) {
+                    if (rejectBelowSurface) {
+                        vec3 hitPlayer = (gbufferModelViewInverse * vec4(sView.xyz / sView.w, 1.0)).xyz;
+                        if (hitPlayer.y < waterPlayerY - 0.14) continue;
+                    }
                     vec2 edge = smoothstep(0.0, 0.14, hitUV) * (1.0 - smoothstep(0.86, 1.0, hitUV));
-                    float edgeFade = edge.x * edge.y;
+                    float edgeFade = edge.x * edge.y * zFade;
                     vec3 reflCol = texture(colortex4, clamp(hitUV, 0.0, 1.0)).rgb;
                     return vec4(reflCol, edgeFade);
                 }
@@ -549,6 +578,8 @@ vec4 traceWaterSSR(vec3 viewPos, vec3 viewNormal) {
 }
 
 void main() {
+    float waterFootprint = clamp(length(fwidth(worldPos.xz)), 0.001, 2.0);
+    float wfFootprint = clamp(length(fwidth(worldPos)), 0.001, 2.0);
     vec3 baseNormal = safeNormalize(worldNormal);
     vec3 viewDirWorld = safeNormalize(-playerPosOut);
     vec3 sunDir = safeNormalize(mat3(gbufferModelViewInverse) * sunPosition);
@@ -610,8 +641,8 @@ void main() {
     if (isWater > 0.5) {
         vec2 screenUV = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
 
-        vec3 dPdx = dFdx(rawWorldPosOut);
-        vec3 dPdy = dFdy(rawWorldPosOut);
+        vec3 dPdx = dFdx(rawPlayerPosOut);
+        vec3 dPdy = dFdy(rawPlayerPosOut);
         vec3 rawCross = cross(dPdx, dPdy);
         vec3 geomN = (length(rawCross) > 0.000001) ? normalize(rawCross) : baseNormal;
         if (dot(geomN, baseNormal) < 0.0) geomN = -geomN;
@@ -620,7 +651,7 @@ void main() {
 
         if (!isWaterfall && (isEyeInWater == 1 || baseNormal.y < -0.40 || dot(geomN, viewDirWorld) < -0.05)) {
             float dummyH, dummyWP;
-            vec2 gUp = computeStillOceanGrad(worldPos.xz, frameTimeCounter, rainStrength, thunderStrength, viewDist, dummyH, dummyWP);
+            vec2 gUp = computeStillOceanGrad(worldPos.xz, frameTimeCounter, rainStrength, thunderStrength, viewDist, waterFootprint, dummyH, dummyWP);
             vec3 nUp = normalize(vec3(-gUp.x, 1.0, -gUp.y));
 
             float viewUp = clamp(dot(vec3(0.0, -1.0, 0.0), viewDirWorld), 0.0, 1.0);
@@ -643,6 +674,7 @@ void main() {
         float streamFoam = 0.0;
         vec2 activeFlowDir = vec2(0.0);
         float activeFlowAmt = 0.0;
+        vec2 finalGrad = vec2(0.0);
         vec3 n = geomN;
 
         if (!isWaterfall) {
@@ -653,7 +685,7 @@ void main() {
             vec2 gradStill = vec2(0.0);
             float stillH = 0.5;
             if (activeFlowAmt < 0.99) {
-                gradStill = computeStillOceanGrad(worldPos.xz, frameTimeCounter, rainStrength, thunderStrength, viewDist, stillH, windPatch);
+                gradStill = computeStillOceanGrad(worldPos.xz, frameTimeCounter, rainStrength, thunderStrength, viewDist, waterFootprint, stillH, windPatch);
             }
 
             vec2 gradFlow = vec2(0.0);
@@ -662,10 +694,10 @@ void main() {
                 vec2 btXZ = worldBitangent.xz;
                 vec2 fallbackDir = (length(btXZ) > 0.01) ? normalize(btXZ) : vec2(1.0, 0.0);
                 activeFlowDir = (slopeLen > 0.015) ? (geomN.xz / max(length(geomN.xz), 0.001)) : fallbackDir;
-                gradFlow = computeFlowingStreamGrad(worldPos.xz, activeFlowDir, slopeLen, frameTimeCounter, flowH, streamFoam);
+                gradFlow = computeFlowingStreamGrad(worldPos.xz, activeFlowDir, slopeLen, frameTimeCounter, waterFootprint, flowH, streamFoam);
             }
 
-            vec2 finalGrad = mix(gradStill, gradFlow, activeFlowAmt);
+            finalGrad = mix(gradStill, gradFlow, activeFlowAmt);
             waveHeight = mix(stillH, flowH, activeFlowAmt);
             windPatch = mix(windPatch, 1.0, activeFlowAmt);
 
@@ -682,15 +714,17 @@ void main() {
             float sideY = worldPos.y;
             float tFall = frameTimeCounter;
 
-            vec3 wf1 = snoiseDeriv(vec2(sideX * 4.8, sideY * 1.15 + tFall * 5.2));
-            vec3 wf2 = snoiseDeriv(vec2(sideX * 9.5 + wf1.x * 0.25, sideY * 2.40 + tFall * 7.6));
-            float gx = (wf1.y * 4.8 * 0.016 + wf2.y * 9.5 * 0.008);
-            float gy = (wf1.z * 1.15 * 0.016 + wf2.z * 2.40 * 0.008);
+            vec3 wf1 = snoiseDeriv(vec2(sideX * 2.85, sideY * 0.85 + tFall * 4.2));
+            vec3 wf2 = snoiseDeriv(vec2(sideX * 5.20 + wf1.x * 0.14, sideY * 1.75 + tFall * 6.2));
+            float aaWf1 = aaWaveLayer(2.85, wfFootprint);
+            float aaWf2 = aaWaveLayer(5.20, wfFootprint);
+            float gx = wf1.y * 2.85 * (0.018 * aaWf1) + wf2.y * 5.20 * (0.0065 * aaWf2);
+            float gy = wf1.z * 0.85 * (0.018 * aaWf1) + wf2.z * 1.75 * (0.0065 * aaWf2);
 
             n = safeNormalize(baseNormal + sideTan * (-gx) + vec3(0.0, -gy, 0.0));
-            float streak = (wf1.x * 0.5 + 0.5) * 0.55 + (wf2.x * 0.5 + 0.5) * 0.45;
-            streamFoam = smoothstep(0.56, 0.88, streak) * 0.42;
-            waveHeight = streak;
+            float ribbon = (wf1.x * 0.5 + 0.5) * 0.62 + (wf2.x * 0.5 + 0.5) * 0.38;
+            streamFoam = smoothstep(0.62, 0.90, ribbon) * 0.28;
+            waveHeight = ribbon;
         }
 
         float terrainDepth = texture(depthtex1, screenUV).r;
@@ -702,7 +736,7 @@ void main() {
 
         vec3 viewN = safeNormalize(mat3(gbufferModelView) * n);
         float refrScale = isWaterfall
-            ? (0.007 / (1.0 + viewDist * 0.06))
+            ? (clamp(waterDepth * 0.0055, 0.0, 0.0055) / (1.0 + viewDist * 0.08))
             : (clamp(waterDepth * 0.0085, 0.0, 0.025) / (1.0 + viewDist * 0.045));
         vec2 refrUV = clamp(screenUV + viewN.xy * refrScale, 0.002, 0.998);
         float refrDepth = texture(depthtex1, refrUV).r;
@@ -718,7 +752,7 @@ void main() {
         vec3 terrainWorldPos = (gbufferModelViewInverse * vec4(refrView.xyz, 1.0)).xyz + cameraPosition;
 
         if (isWaterfall) {
-            effDepth = min(effDepth, 1.15);
+            effDepth = min(effDepth, 0.68);
         }
 
         vec3 absorbSigma = mix(vec3(0.45, 0.145, 0.082), vec3(0.55, 0.24, 0.18), thunderStrength * 0.6);
@@ -739,7 +773,7 @@ void main() {
         vec3 causticLight = vec3(0.0);
         if (!isWaterfall) {
             float causticsFade = exp(-effDepth * 0.30) * smoothstep(0.08, 0.60, effDepth) * (1.0 - smoothstep(18.0, 42.0, viewDist));
-            vec2 causticUV = terrainWorldPos.xz + lightDir.xz * effDepth * 0.22 - activeFlowDir * (frameTimeCounter * 1.45 * activeFlowAmt);
+            vec2 causticUV = terrainWorldPos.xz + lightDir.xz * effDepth * 0.22;
             vec3 caustics = computePrismCaustics(causticUV, frameTimeCounter);
             causticLight = directCol * caustics * causticsFade * shadow * skyLight * 0.24 * transmittance;
         }
@@ -749,47 +783,80 @@ void main() {
 
         vec3 transmitted = underCol * transmittance + waterScatter * (1.0 - transmittance) + causticLight + waterSSS;
 
-        vec3 reflectDir = reflect(-viewDirWorld, n);
+        float reflWaveScale = mix(0.62, 0.95, smoothstep(3.0, 22.0, viewDist));
+        vec3 reflN = isWaterfall ? n : safeNormalize(geomN + vec3(-finalGrad.x, 0.0, -finalGrad.y) * reflWaveScale);
+        vec3 reflectDir = reflect(-viewDirWorld, reflN);
+        if (!isWaterfall && reflectDir.y < 0.015) {
+            vec3 flatRefl = reflect(-viewDirWorld, geomN);
+            float fixT = clamp((0.02 - reflectDir.y) / max(flatRefl.y - reflectDir.y, 0.02), 0.0, 1.0);
+            reflN = safeNormalize(mix(reflN, geomN, fixT));
+            reflectDir = reflect(-viewDirWorld, reflN);
+        }
+
         vec3 skyRefl = sampleSkyAndCloudReflection(worldPos, reflectDir, lightDir, sunDir, directCol, dayFactor, sunsetFactor, rainStrength, thunderStrength);
         vec3 caveReflFallback = vec3(0.014, 0.020, 0.032) + torchLight * 0.22;
         skyRefl = mix(caveReflFallback, skyRefl + boltFlash * 0.5, pow(skyLight, 1.45));
 
         vec3 totalRefl = skyRefl;
         if (!isWaterfall) {
-            vec4 ssr = traceWaterSSR(viewPosOut, viewN);
-            totalRefl = mix(skyRefl, ssr.rgb, ssr.a * 0.95);
+            vec3 reflViewN = safeNormalize(mat3(gbufferModelView) * reflN);
+            vec3 geomViewN = safeNormalize(mat3(gbufferModelView) * geomN);
+            vec4 ssr = traceWaterSSR(viewPosOut, reflViewN, geomViewN, playerPosOut.y, viewDist, true);
+            totalRefl = mix(skyRefl, ssr.rgb * 1.12, ssr.a * 0.96);
         }
 
-        float cosV = clamp(dot(viewDirWorld, n), 0.0, 1.0);
-        float fresnel = clamp(0.025 + 0.975 * pow(1.0 - cosV, 4.6), 0.025, 0.96);
+        float cosV = clamp(dot(viewDirWorld, reflN), 0.0, 1.0);
+        float fresnel = clamp(0.045 + 0.955 * pow(1.0 - cosV, 3.6), 0.045, 0.98);
         if (isWaterfall) {
-            fresnel = clamp(fresnel * 0.28, 0.03, 0.30);
+            fresnel = clamp(fresnel * 0.40, 0.04, 0.42);
         } else {
-            fresnel = clamp(fresnel * mix(1.12, 0.90, smoothstep(0.62, 1.42, windPatch)), 0.02, 0.96);
+            fresnel = clamp(fresnel * mix(1.12, 0.92, smoothstep(0.62, 1.42, windPatch)), 0.04, 0.98);
         }
+
+        vec3 dNdx = dFdx(n);
+        vec3 dNdy = dFdy(n);
+        float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.5);
 
         vec3 halfVec = safeNormalize(lightDir + viewDirWorld);
         float NdotH = max(dot(n, halfVec), 0.0);
-        float glitterPinpoint = pow(NdotH, 1600.0) * 16.0;
-        float glitterTrail    = pow(NdotH, 260.0) * 0.95 * (0.45 + 0.55 * waveHeight);
-        vec3 specularCol = directCol * (glitterPinpoint + glitterTrail) * shadow * skyLight * (isWaterfall ? 0.45 : 1.0);
+        float NdotL = max(dot(n, lightDir), 0.0);
+
+        float baseRough = isWaterfall ? 0.13 : mix(0.032, 0.056, smoothstep(0.62, 1.42, windPatch));
+        float aaRough1 = clamp(sqrt(baseRough * baseRough + nVar * 1.20), 0.030, 0.42);
+        float a1 = aaRough1 * aaRough1;
+        float a1Sq = a1 * a1;
+        float denom1 = NdotH * NdotH * (a1Sq - 1.0) + 1.0;
+        float D1 = a1Sq / max(3.14159 * denom1 * denom1, 0.0003);
+
+        float aaRough2 = clamp(sqrt(0.16 * 0.16 + nVar * 1.0), 0.15, 0.55);
+        float a2 = aaRough2 * aaRough2;
+        float a2Sq = a2 * a2;
+        float denom2 = NdotH * NdotH * (a2Sq - 1.0) + 1.0;
+        float D2 = a2Sq / max(3.14159 * denom2 * denom2, 0.0005);
+
+        float specMask = smoothstep(-0.02, 0.035, NdotL) * mix(0.45, 1.0, fresnel);
+        float nightGlintBoost = mix(1.55, 1.0, dayFactor);
+        float specEnergy = (min(D1 * 0.075, 9.5) + min(D2 * 0.18, 1.9)) * specMask * nightGlintBoost;
+        vec3 specularCol = directCol * specEnergy * shadow * skyLight * (isWaterfall ? 0.48 : 1.0);
 
         float shoreFoam = 0.0;
         if (!isWaterfall && effDepth < 0.55) {
             float foamZone = (1.0 - smoothstep(0.04, 0.42, effDepth)) * smoothstep(0.0, 0.06, effDepth);
-            vec2 foamP = worldPos.xz - activeFlowDir * (frameTimeCounter * 1.4 * activeFlowAmt);
+            vec2 foamP = worldPos.xz;
             float fWave = sin(foamP.x * 2.8 + foamP.y * 2.2 + frameTimeCounter * 1.8) * 0.5 + 0.5;
             float fNoise = valueNoise(foamP * 4.5 + vec2(frameTimeCounter * 0.35, -frameTimeCounter * 0.25));
             shoreFoam = smoothstep(0.55, 0.85, fNoise * 0.7 + fWave * 0.3 + foamZone * 0.25) * foamZone * (0.28 + 0.42 * thunderStrength);
         }
-        float totalFoam = clamp(shoreFoam + streamFoam * 0.55, 0.0, 0.75);
-        vec3 foamLight = (ambientSky * pow(skyLight, 1.2) * 0.95 + directCol * shadow * 0.42 + torchLight * 0.45 + boltFlash * 0.5 + vec3(0.035, 0.045, 0.060));
-        vec3 foamCol = foamLight * totalFoam * 0.62;
+        float totalFoam = clamp(shoreFoam + streamFoam * 0.50, 0.0, 0.65);
+        vec3 foamLight = (ambientSky * pow(skyLight, 1.2) * 0.95 + directCol * shadow * 0.45 + torchLight * 0.45 + boltFlash * 0.5 + vec3(0.040, 0.052, 0.068)) * vec3(0.92, 0.97, 1.04);
+        vec3 foamCol = foamLight * totalFoam * 0.55;
 
         vec3 ringCol = (vec3(0.08, 0.11, 0.18) + ambientSky * 0.45 + torchLight * 0.28 + boltFlash * 0.45) * rippleRing * 0.09;
 
         vec3 finalCol = mix(transmitted, totalRefl, fresnel) + specularCol + foamCol + ringCol;
-        float edgeAlpha = isWaterfall ? 0.94 : ((terrainDepth < 0.9999) ? clamp(smoothstep(0.0, 0.07, waterDepth), 0.35, 1.0) : 0.95);
+        float edgeAlpha = isWaterfall
+            ? clamp(0.46 + smoothstep(0.0, 0.18, waterDepth) * 0.44, 0.46, 0.90)
+            : ((terrainDepth < 0.9999) ? clamp(smoothstep(0.0, 0.07, waterDepth), 0.35, 1.0) : 0.95);
         color = vec4(finalCol, edgeAlpha);
         glassMetaOut = vec4(0.0);
         return;
@@ -811,7 +878,7 @@ void main() {
         vec3 reflectDir = reflect(-viewDirWorld, baseNormal);
         vec3 skyEnv = sampleSkyAndCloudReflection(worldPos, reflectDir, lightDir, sunDir, directCol, dayFactor, sunsetFactor, rainStrength, thunderStrength) * pow(skyLight, 1.35);
         vec3 viewN = safeNormalize(mat3(gbufferModelView) * baseNormal);
-        vec4 ssr = traceWaterSSR(viewPosOut, viewN);
+        vec4 ssr = traceWaterSSR(viewPosOut, viewN, viewN, playerPosOut.y, viewDist, false);
         vec3 envRefl = mix(skyEnv, ssr.rgb, ssr.a * 0.85);
 
         vec2 dropNorm = vec2(0.0);
@@ -888,7 +955,7 @@ void main() {
     vec3 reflectDir = reflect(-viewDirWorld, baseNormal);
     vec3 skyEnv = sampleSkyAndCloudReflection(worldPos, reflectDir, lightDir, sunDir, directCol, dayFactor, sunsetFactor, rainStrength, thunderStrength) * pow(skyLight, 1.35);
     vec3 viewN = safeNormalize(mat3(gbufferModelView) * baseNormal);
-    vec4 ssr = traceWaterSSR(viewPosOut, viewN);
+    vec4 ssr = traceWaterSSR(viewPosOut, viewN, viewN, playerPosOut.y, viewDist, false);
     vec3 envRefl = mix(skyEnv, ssr.rgb, ssr.a * 0.85);
 
     vec3 lit = albedo * (unifiedAmbient + directCol * NdotL * shadow + torchLight) + directCol * spec * 0.45;

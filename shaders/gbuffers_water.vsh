@@ -16,7 +16,7 @@ out vec4 glcolor;
 out vec3 worldNormal;
 out vec3 worldBitangent;
 out vec3 worldPos;
-out vec3 rawWorldPosOut;
+out vec3 rawPlayerPosOut;
 out vec3 playerPosOut;
 out vec3 viewPosOut;
 out float isWater;
@@ -35,8 +35,8 @@ void main() {
 
     vec4 viewPos = gl_ModelViewMatrix * gl_Vertex;
     vec4 playerPos = gbufferModelViewInverse * viewPos;
-    vec3 rawWPos = playerPos.xyz + cameraPosition;
-    vec3 wPos = rawWPos;
+    vec3 rawPPos = playerPos.xyz;
+    vec3 wPos = rawPPos + cameraPosition;
 
     vec3 viewN = safeNormalize(gl_NormalMatrix * gl_Normal);
     vec3 rawT = (length(at_tangent.xyz) > 0.001) ? (gl_NormalMatrix * at_tangent.xyz) :
@@ -73,7 +73,7 @@ void main() {
 
     worldNormal = wNormal;
     worldPos = wPos;
-    rawWorldPosOut = rawWPos;
+    rawPlayerPosOut = rawPPos;
     playerPosOut = playerPos.xyz;
     viewPosOut = finalViewPos.xyz;
 }

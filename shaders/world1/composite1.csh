@@ -37,7 +37,7 @@ void main() {
     // 2. 暗順応・明順応（標準でも洞窟⇔外の変化がしっかり気持ちよく体感できるカーブ！）
     float prevExp  = prevState.g;
     float prevDark = prevState.b;
-    if (prevExp < 0.25 || prevExp > 5.0 || isnan(prevExp)) {
+    if (prevExp < 0.10 || prevExp > 6.0 || isnan(prevExp)) {
         prevExp = 1.06;
     }
     if (prevDark < 0.0 || prevDark > 1.0 || isnan(prevDark)) {
@@ -50,41 +50,56 @@ void main() {
     #if EYE_ADAPTATION > 0
         float logSum = 0.0;
         float wSum = 0.0;
+        float centerSum = 0.0;
+        float centerWSum = 0.0;
         for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++) {
                 vec2 uv = (vec2(float(x), float(y)) + 0.5) / 8.0;
                 float radial = length(uv - 0.5);
-                float w = max(1.0 - radial * 1.05, 0.25);
+                float w = 0.18 + 0.82 * exp(-radial * radial * 5.0);
+                float wCenter = exp(-radial * radial * 14.0);
 
                 vec3 c = max(texture(colortex0, uv).rgb, vec3(0.0));
                 float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-                logSum += w * log(clamp(luma, 0.004, 8.0));
+                float peakC = max(c.r, max(c.g, c.b));
+                float effLuma = mix(luma, peakC, 0.35);
+
+                logSum += w * log(clamp(effLuma, 0.003, 12.0));
                 wSum += w;
+                centerSum += wCenter * clamp(effLuma, 0.0, 12.0);
+                centerWSum += wCenter;
             }
         }
         float avgLuma = exp(logSum / max(wSum, 0.001));
+        float centerLuma = centerSum / max(centerWSum, 0.001);
 
-        float minExp  = 0.58;
-        float maxExp  = 2.18;
-        float keyBase = 0.26;
+        float minExp = 0.22;
+        float maxExp = 2.65;
+        float keyBase = 0.24;
+        float highlightBlend = 0.58;
         #if EYE_ADAPTATION == 1
-            minExp = 0.74;
-            maxExp = 1.62;
+            minExp = 0.42;
+            maxExp = 1.85;
+            keyBase = 0.25;
+            highlightBlend = 0.32;
         #elif EYE_ADAPTATION == 3
-            minExp = 0.46;
-            maxExp = 2.85;
+            minExp = 0.14;
+            maxExp = 3.40;
+            keyBase = 0.22;
+            highlightBlend = 0.78;
         #endif
 
-        float desiredKey = mix(0.075, keyBase, smoothstep(0.010, 0.26, avgLuma));
-        float targetExp = clamp(desiredKey / max(avgLuma, 0.009), minExp, maxExp);
+        float meterLuma = mix(avgLuma, max(avgLuma, centerLuma * 0.65), highlightBlend);
+        float desiredKey = mix(0.075, keyBase, smoothstep(0.010, 0.24, meterLuma));
+        float targetExp = clamp(desiredKey / max(meterLuma, 0.009), minExp, maxExp);
         float targetDark = 1.0 - smoothstep(0.015, 0.12, avgLuma);
 
-        // 明順応(暗→明): 0.55秒で眩しさがスーッと引く / 暗順応(明→暗): 2.5秒かけてじわ〜っと目が慣れる！
-        float tauExp = (targetExp < prevExp) ? 0.55 : 2.50;
+        // 明順応(暗→明): 0.36秒で素早く眩しさを抑える / 暗順応(明→暗): 2.25秒でじわっと目が慣れる
+        float tauExp = (targetExp < prevExp) ? 0.36 : 2.25;
         float alphaExp = 1.0 - exp(-dt / tauExp);
         newExp = mix(prevExp, targetExp, clamp(alphaExp, 0.0, 1.0));
 
-        float tauDark = (targetDark < prevDark) ? 0.60 : 2.75;
+        float tauDark = (targetDark < prevDark) ? 0.42 : 2.50;
         float alphaDark = 1.0 - exp(-dt / tauDark);
         newDark = mix(prevDark, targetDark, clamp(alphaDark, 0.0, 1.0));
     #endif

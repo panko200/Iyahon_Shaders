@@ -34,7 +34,15 @@ vec3 acesToneMap(vec3 x) {
     const float c = 2.43;
     const float d = 0.59;
     const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    vec3 perChan = (x * (a * x + b)) / (x * (c * x + d) + e);
+    perChan *= (c / a);
+
+    float luma = max(dot(x, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+    float mappedLuma = ((luma * (a * luma + b)) / (luma * (c * luma + d) + e)) * (c / a);
+    vec3 lumaPreserved = x * (mappedLuma / luma);
+    float desatT = smoothstep(0.6, 7.5, luma);
+    vec3 res = mix(mix(perChan, min(lumaPreserved, vec3(1.0)), 0.28), perChan, desatT);
+    return clamp(res, 0.0, 1.0);
 }
 
 float getIGN(vec2 p) {
@@ -252,7 +260,7 @@ void main() {
     float eyeExposure = 1.06;
     float darkAdapt = 0.0;
     #if EYE_ADAPTATION > 0
-        if (camState.g >= 0.25 && camState.g <= 5.0) {
+        if (camState.g >= 0.10 && camState.g <= 6.0) {
             eyeExposure = camState.g;
             darkAdapt = clamp(camState.b, 0.0, 1.0);
         }
@@ -343,8 +351,6 @@ void main() {
         col = mix(col, rodVision, darkAdapt * shadowMask * 0.22);
     }
 
-    col = acesToneMap(col);
-
     float contrastPow = 1.0;
     #if CONTRAST_LEVEL == 0
         contrastPow = 0.88;
@@ -354,8 +360,13 @@ void main() {
         contrastPow = 1.32;
     #endif
     if (abs(contrastPow - 1.0) > 0.001) {
-        col = clamp(pow(max(col / 0.18, vec3(0.0)), vec3(contrastPow)) * 0.18, 0.0, 1.0);
+        float preLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float hiProtect = smoothstep(0.32, 1.45, preLuma);
+        float effPow = mix(contrastPow, 1.0, hiProtect);
+        col = pow(max(col / 0.18, vec3(0.0)), vec3(effPow)) * 0.18;
     }
+
+    col = acesToneMap(col);
 
     col *= vec3(1.025, 1.008, 0.975);
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));

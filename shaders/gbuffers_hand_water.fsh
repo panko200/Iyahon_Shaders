@@ -43,7 +43,7 @@ vec3 getVoxelBlockLightTint(vec3 wPos) {
     #ifndef ENABLE_VOXEL_LIGHT
         return defaultTint;
     #else
-        vec3 vPosF = wPos - floor(cameraPosition) + vec3(32.0);
+        vec3 vPosF = worldToVoxelPosF(wPos, cameraPosition);
         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
             vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));

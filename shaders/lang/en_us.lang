@@ -18,6 +18,11 @@ value.VOLUMETRIC_FOG.2=Normal
 value.VOLUMETRIC_FOG.3=Dense Cinematic
 option.ENABLE_GODRAYS=Volumetric God Rays
 option.ENABLE_VOXEL_LIGHT=Colored Placed Block Lights (Voxel)
+option.VOXEL_LIGHT_RANGE=Colored Light Range
+value.VOXEL_LIGHT_RANGE.0=32m (Fine 1-Block)
+value.VOXEL_LIGHT_RANGE.1=64m (Balanced)
+value.VOXEL_LIGHT_RANGE.2=96m (Wide)
+value.VOXEL_LIGHT_RANGE.3=128m (Ultra Wide)
 option.ENABLE_DYNAMIC_LIGHT=Colored Dynamic Handlight
 option.ENABLE_BLOOM=Cinematic Bloom
 
@@ -81,3 +86,4 @@ value.NORMAL_STRENGTH.1=Normal
 value.NORMAL_STRENGTH.2=Strong
 
 option.ENABLE_POM=Parallax Occlusion Mapping (POM)
+option.ENABLE_BLOCKLIGHT_PBR=Blocklight Normals & Specular

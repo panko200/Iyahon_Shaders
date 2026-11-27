@@ -7,6 +7,7 @@
 #define VOLUMETRIC_FOG 2 // [0 1 2 3]
 #define ENABLE_GODRAYS
 #define ENABLE_VOXEL_LIGHT
+#define VOXEL_LIGHT_RANGE 1 // [0 1 2 3]
 #define ENABLE_DYNAMIC_LIGHT
 #define ENABLE_BLOOM
 
@@ -28,6 +29,7 @@
 #define PBR_FORMAT 1 // [0 1 2]
 #define NORMAL_STRENGTH 1 // [0 1 2]
 #define ENABLE_POM
+#define ENABLE_BLOCKLIGHT_PBR
 
 bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
     emitCol = vec3(0.0);
@@ -54,6 +56,33 @@ bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
         return true;
     }
     return false;
+}
+
+uint getPlacedBlockLightBit(float id) {
+    if (abs(id - 10010.0) < 0.5) return 1u;
+    if (abs(id - 10011.0) < 0.5) return 2u;
+    if (abs(id - 10012.0) < 0.5) return 4u;
+    if (abs(id - 10013.0) < 0.5) return 8u;
+    if (abs(id - 10014.0) < 0.5) return 16u;
+    if (abs(id - 10015.0) < 0.5) return 32u;
+    if (abs(id - 10016.0) < 0.5) return 64u;
+    return 0u;
+}
+
+vec3 decodePlacedLightMask(uint mask, out bool hasLight) {
+    vec3 sum = vec3(0.0);
+    float cnt = 0.0;
+    if ((mask & 1u)  != 0u) { sum += vec3(1.00, 0.54, 0.18); cnt += 1.0; }
+    if ((mask & 2u)  != 0u) { sum += vec3(0.16, 0.88, 1.00); cnt += 1.0; }
+    if ((mask & 4u)  != 0u) { sum += vec3(0.52, 0.94, 1.00); cnt += 1.0; }
+    if ((mask & 8u)  != 0u) { sum += vec3(0.84, 0.32, 1.00); cnt += 1.0; }
+    if ((mask & 16u) != 0u) { sum += vec3(1.00, 0.24, 0.07); cnt += 1.0; }
+    if ((mask & 32u) != 0u) { sum += vec3(0.28, 1.00, 0.52); cnt += 1.0; }
+    if ((mask & 64u) != 0u) { sum += vec3(1.00, 0.98, 0.94); cnt += 1.0; }
+    hasLight = (cnt > 0.5);
+    if (!hasLight) return vec3(0.0);
+    float peak = max(sum.r, max(sum.g, sum.b));
+    return (peak > 0.001) ? (sum / peak) : vec3(0.0);
 }
 
 void evalSingleHandItem(int itemId, int blockLv, out vec3 lightCol, out float power) {
@@ -111,4 +140,38 @@ float getNormalMapScale() {
     #else
         return 1.05;
     #endif
+}
+
+float getVoxelScale() {
+    #if VOXEL_LIGHT_RANGE == 0
+        return 1.0;
+    #elif VOXEL_LIGHT_RANGE == 2
+        return 3.0;
+    #elif VOXEL_LIGHT_RANGE == 3
+        return 4.0;
+    #else
+        return 2.0;
+    #endif
+}
+
+float getVoxelDecay() {
+    #if VOXEL_LIGHT_RANGE == 0
+        return 0.895;
+    #elif VOXEL_LIGHT_RANGE == 2
+        return 0.725;
+    #elif VOXEL_LIGHT_RANGE == 3
+        return 0.650;
+    #else
+        return 0.805;
+    #endif
+}
+
+ivec3 worldToVoxelCell(vec3 wPos, vec3 camPos) {
+    float s = getVoxelScale();
+    return ivec3(floor(wPos / s)) - ivec3(floor(camPos / s)) + ivec3(32);
+}
+
+vec3 worldToVoxelPosF(vec3 wPos, vec3 camPos) {
+    float s = getVoxelScale();
+    return (wPos / s) - floor(camPos / s) + vec3(32.0);
 }

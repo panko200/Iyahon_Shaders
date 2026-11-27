@@ -112,10 +112,10 @@ vec3 computeMatchingSkyFogLin(vec3 worldDir, vec3 sunDir) {
     float sunsetFactor = clamp(1.0 - abs(sunHeight - 0.04) / 0.24, 0.0, 1.0) * (1.0 - rainStrength * 0.85);
 
     float up = clamp(worldDir.y, 0.0, 1.0);
-    float horizonFactor = pow(1.0 - up, 2.8);
-    float midFactor = pow(1.0 - up, 1.25);
+    float horizonFactor = pow(1.0 - up, 3.2);
+    float midFactor = pow(1.0 - up, 1.35);
 
-    vec3 daySky = mix(vec3(0.13, 0.41, 0.90), vec3(0.62, 0.82, 0.98), horizonFactor);
+    vec3 daySky = mix(mix(vec3(0.11, 0.38, 0.88), vec3(0.32, 0.61, 0.94), midFactor), vec3(0.58, 0.78, 0.96), horizonFactor);
     vec3 sunsetSky = mix(mix(vec3(0.15, 0.21, 0.52), vec3(0.76, 0.36, 0.42), midFactor), vec3(1.00, 0.52, 0.22), horizonFactor);
     vec3 nightSky = mix(vec3(0.015, 0.025, 0.065), vec3(0.05, 0.08, 0.16), horizonFactor);
 
@@ -142,7 +142,7 @@ vec3 computeMatchingSkyFogLin(vec3 worldDir, vec3 sunDir) {
     finalSky += mieSunset + mieDay;
 
     float belowDepth = smoothstep(0.0, 0.65, max(-worldDir.y, 0.0));
-    finalSky *= mix(1.0, 0.74, belowDepth);
+    finalSky *= mix(vec3(1.0), vec3(0.68, 0.76, 0.88), belowDepth);
 
     return pow(clamp(finalSky, 0.0, 1.0), vec3(2.2));
 }
@@ -335,12 +335,14 @@ void main() {
 
     bool isGlassThrough = (isEyeInWater == 0 && depth < depthSolid - 0.0001 && meta5.b > 0.5 && meta5.g > 0.05);
     float fogDepth = isGlassThrough ? depthSolid : depth;
+    vec3 fogPlayerPos = playerPos;
     float fogDist = dist;
     float fogApplyWeight = isGlassThrough ? clamp(meta5.g, 0.0, 1.0) : 1.0;
     if (isGlassThrough) {
         vec4 solidView4 = gbufferProjectionInverse * vec4(vec3(texcoord, depthSolid) * 2.0 - 1.0, 1.0);
         vec3 solidView = solidView4.xyz / solidView4.w;
         vec3 solidPlayerPos = (gbufferModelViewInverse * vec4(solidView, 1.0)).xyz;
+        fogPlayerPos = solidPlayerPos;
         fogDist = length(solidPlayerPos);
     }
 
@@ -451,11 +453,31 @@ void main() {
         col = mix(col, uwColor, clamp(uwFog, 0.0, 0.90));
         col *= vec3(0.76, 0.97, 1.05);
     } else if (fogDepth < 1.0) {
-        // チャンク端（farの98%）できっちり背景色100%に溶け切って境目を完全消滅させる！
-        float fogStartDist = max(far * mix(0.48, 0.22, max(rainStrength * 0.65, thunderStrength)), 20.0);
-        float fogFactor = smoothstep(fogStartDist, max(far * 0.97, fogStartDist + 16.0), fogDist);
-        fogFactor = pow(fogFactor, 1.35) * fogApplyWeight;
-        col = mix(col, linFog, clamp(fogFactor, 0.0, 1.0));
+        vec3 surfaceWorldPos = fogPlayerPos + cameraPosition;
+        float horizDist = length(fogPlayerPos.xz);
+        float effFogDist = max(horizDist, fogDist * 0.86);
+
+        // 1. 滑らかな空気遠近法（距離と高度に応じた繊細な大気霞み＋太陽方向の柔らかな散乱）
+        float weatherFogBoost = max(rainStrength * 0.85, thunderStrength);
+        float aerialRange = max(far * mix(1.05, 0.42, weatherFogBoost), 48.0);
+        float elevMod = mix(1.18, 0.72, smoothstep(62.0, 140.0, surfaceWorldPos.y));
+        float aerialRaw = 1.0 - exp(-pow(max(fogDist - 16.0, 0.0) / aerialRange, 1.22) * elevMod * 1.15);
+        float aerialAmt = clamp(aerialRaw * mix(0.68, 0.88, weatherFogBoost), 0.0, 0.85) * fogApplyWeight;
+
+        vec3 aerialCol = mix(linFog * vec3(0.84, 0.91, 1.02), linFog, smoothstep(0.25, 0.85, aerialRaw));
+        if (!isNether) {
+            float sunScatter = pow(sunDot, 5.0) * (1.0 - rainStrength * 0.85) * (1.0 - thunderStrength);
+            vec3 scatterTint = mix(vec3(0.32, 0.28, 0.20), vec3(0.85, 0.34, 0.10), sunsetFactor);
+            aerialCol += scatterTint * sunScatter * dayFactor * playerOutdoor * 0.28;
+        }
+        col = mix(col, aerialCol, aerialAmt);
+
+        // 2. チャンク端（farの98%）へ段差ゼロで溶け切るC2連続 quintic グラデーション
+        float borderStart = max(far * mix(0.54, 0.24, weatherFogBoost), 24.0);
+        float borderEnd   = max(far * 0.98, borderStart + 20.0);
+        float bu = clamp((effFogDist - borderStart) / max(borderEnd - borderStart, 1.0), 0.0, 1.0);
+        float borderFade = bu * bu * bu * (bu * (bu * 6.0 - 15.0) + 10.0);
+        col = mix(col, linFog, borderFade * fogApplyWeight);
     }
 
     float ign = getIGN(gl_FragCoord.xy);
@@ -502,7 +524,6 @@ void main() {
             baseDensity *= vfSetting;
 
             vec3 windDrift = vec3(frameTimeCounter * (0.45 + thunderStrength * 0.9), frameTimeCounter * 0.06, frameTimeCounter * (0.22 + thunderStrength * 0.35));
-            vec3 camBlockFloor = floor(cameraPosition);
             bool doCloudRay = (!isNether && isEyeInWater == 0 && effOutdoor > 0.08 && thunderStrength < 0.85);
 
             vec3 inScatter = vec3(0.0);
@@ -540,14 +561,14 @@ void main() {
                 #endif
 
                 vec3 voxelGlow = vec3(0.0);
-                if (dMid < 31.0) {
+                if (dMid < 31.0 * getVoxelScale()) {
                     float localCaveHumidity = isNether ? 1.2 : (1.0 - smoothstep(35.0, 62.0, worldP.y)) * 0.75;
                     float localHumidity = clamp(weatherHumidity * effOutdoor + localCaveHumidity + 0.25, 0.35, 2.2);
                     float nearSoft = smoothstep(0.6, 2.8, dMid);
                     float fogCarrier = (0.32 + 0.92 * fogN) * localHumidity * nearSoft;
 
                     #ifdef ENABLE_VOXEL_LIGHT
-                        vec3 vPosF = worldP - camBlockFloor + vec3(32.0);
+                        vec3 vPosF = worldToVoxelPosF(worldP, cameraPosition);
                         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
                             vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
                             voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.6)) * fogCarrier * (isNether ? 0.92 : 0.68);

@@ -42,18 +42,19 @@ void main() {
     float nightFactor = 1.0 - smoothstep(-0.18, 0.02, sunHeight);
 
     float up = clamp(worldDir.y, 0.0, 1.0);
-    float horizonFactor = pow(1.0 - up, 2.8);
-    float midFactor = pow(1.0 - up, 1.25);
+    float horizonFactor = pow(1.0 - up, 3.2);
+    float midFactor = pow(1.0 - up, 1.35);
 
-    vec3 dayZenith = vec3(0.13, 0.41, 0.90);
-    vec3 dayHorizon = vec3(0.62, 0.82, 0.98);
+    vec3 dayZenith = vec3(0.11, 0.38, 0.88);
+    vec3 dayMid = vec3(0.32, 0.61, 0.94);
+    vec3 dayHorizon = vec3(0.58, 0.78, 0.96);
     vec3 sunsetZenith = vec3(0.15, 0.21, 0.52);
     vec3 sunsetMid = vec3(0.76, 0.36, 0.42);
     vec3 sunsetHorizon = vec3(1.00, 0.52, 0.22);
     vec3 nightZenith = vec3(0.015, 0.025, 0.065);
     vec3 nightHorizon = vec3(0.05, 0.08, 0.16);
 
-    vec3 daySky = mix(dayZenith, dayHorizon, horizonFactor);
+    vec3 daySky = mix(mix(dayZenith, dayMid, midFactor), dayHorizon, horizonFactor);
     vec3 sunsetSky = mix(mix(sunsetZenith, sunsetMid, midFactor), sunsetHorizon, horizonFactor);
     vec3 nightSky = mix(nightZenith, nightHorizon, horizonFactor);
 
@@ -81,17 +82,28 @@ void main() {
 
     // 水平線より下(worldDir.y < 0.0)も段差ゼロで滑らかに大気色へ溶け込ませる！
     float belowDepth = smoothstep(0.0, 0.65, max(-worldDir.y, 0.0));
-    finalSky *= mix(1.0, 0.74, belowDepth);
+    finalSky *= mix(vec3(1.0), vec3(0.68, 0.76, 0.88), belowDepth);
 
-    // バニラの星も水平線より下には絶対に描かない！
+    // 朝焼け・夕焼けで星がパッと消えたり現れたりしないよう、太陽高度に応じて滑らかにフェード！
+    float starFade = 1.0 - smoothstep(-0.26, -0.02, sunHeight);
+    starFade *= starFade;
+    float sunGlareMask = 1.0 - smoothstep(0.25, 0.88, sunDot) * smoothstep(-0.24, -0.02, sunHeight) * 0.85;
+    float starTwilight = starFade * sunGlareMask;
+
+    // バニラの星は空ドームの上に加算ブレンドで重なるため、finalSky を絶対に足さず星の光だけを出力する！
     if (starData.a > 0.5) {
-        float starVis = clamp(1.0 - rainStrength * 0.85 - thunderStrength, 0.0, 1.0) * smoothstep(0.02, 0.16, worldDir.y);
-        color = vec4(clamp(finalSky + starData.rgb * 1.15 * starVis, 0.0, 1.0), 1.0);
+        float starVis = clamp(1.0 - rainStrength * 0.85 - thunderStrength, 0.0, 1.0)
+                      * smoothstep(0.02, 0.18, worldDir.y) * starTwilight;
+        if (starVis < 0.002) {
+            discard;
+        }
+        vec3 starCol = clamp(starData.rgb * 1.8, 0.0, 1.0) * starVis;
+        color = vec4(starCol, starVis);
         return;
     }
 
-    // 独立位相の星空＆天の川（水平線より上のみ）
-    if (nightFactor > 0.01 && worldDir.y > 0.02 && rainStrength < 0.85) {
+    // 独立位相の星空＆天の川（水平線より上のみ・夜明け前に滑らかにフェードアウト）
+    if (starTwilight > 0.004 && worldDir.y > 0.02 && rainStrength < 0.85) {
         vec3 starCell = floor(worldDir * 280.0);
         float rnd = hash31(starCell);
         if (rnd > 0.9965) {
@@ -99,12 +111,12 @@ void main() {
             float speedRnd = hash31(starCell + vec3(11.3, 19.9, 83.7));
             float colorRnd = hash31(starCell + vec3(71.9, 13.1, 29.7));
             float twinkle = 0.62 + 0.38 * sin(frameTimeCounter * (1.2 + speedRnd * 3.6) + phaseRnd * 6.2831853);
-            float starBright = smoothstep(0.9965, 1.0, rnd) * twinkle * nightFactor * smoothstep(0.02, 0.25, worldDir.y) * (1.0 - rainStrength);
+            float starBright = smoothstep(0.9965, 1.0, rnd) * twinkle * starTwilight * smoothstep(0.02, 0.25, worldDir.y) * (1.0 - rainStrength);
             vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.90, 0.75), colorRnd);
             finalSky += starTint * starBright * 1.1;
         }
         float band = exp(-pow(abs(worldDir.x * 0.65 + worldDir.z * 0.75 - worldDir.y * 0.3), 1.6) * 7.5);
-        finalSky += vec3(0.05, 0.07, 0.13) * band * nightFactor * smoothstep(0.05, 0.35, worldDir.y) * (1.0 - rainStrength);
+        finalSky += vec3(0.05, 0.07, 0.13) * band * starTwilight * smoothstep(0.05, 0.35, worldDir.y) * (1.0 - rainStrength);
     }
 
     color = vec4(clamp(finalSky, 0.0, 1.0), 1.0);

@@ -108,7 +108,6 @@ void main() {
                 const float INV_S = 1.0 / 16.0;
                 float ign = getIGN(gl_FragCoord.xy);
                 vec3 riseDrift = vec3(frameTimeCounter * 0.25, -frameTimeCounter * 0.85, frameTimeCounter * 0.18);
-                vec3 camBlockFloor = floor(cameraPosition);
 
                 vec3 inScatter = vec3(0.0);
                 float transmittance = 1.0;
@@ -129,9 +128,9 @@ void main() {
 
                     // 3Dボクセル光源（溶岩の赤・魂の炎の蒼・ポータルの紫・グロウストーンの金）の霧内散乱！
                     vec3 voxelGlow = vec3(0.0);
-                    if (dMid < 31.0) {
+                    if (dMid < 31.0 * getVoxelScale()) {
                         #ifdef ENABLE_VOXEL_LIGHT
-                            vec3 vPosF = worldP - camBlockFloor + vec3(32.0);
+                            vec3 vPosF = worldToVoxelPosF(worldP, cameraPosition);
                             if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
                                 vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
                                 voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.4)) * (0.45 + 0.95 * n3) * smoothstep(0.6, 2.5, dMid) * 1.15;

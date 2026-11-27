@@ -53,13 +53,13 @@ vec3 getVoxelBlockLightTint(vec3 wPos, vec3 wNormal) {
     #ifndef ENABLE_VOXEL_LIGHT
         return defaultTint;
     #else
-        vec3 vPosF = (wPos + wNormal * 0.45) - floor(cameraPosition) + vec3(32.0);
+        vec3 vPosF = worldToVoxelPosF(wPos + wNormal * 0.50, cameraPosition);
         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
             vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
             if (vPeak > 0.002) {
                 vec3 normCol = vRGB / vPeak;
-                float edgeFade = 1.0 - smoothstep(23.0, 30.5, length(vPosF - vec3(32.0)));
+                float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
                 float blend = smoothstep(0.002, 0.04, vPeak) * edgeFade;
                 return mix(defaultTint, normCol, blend);
             }

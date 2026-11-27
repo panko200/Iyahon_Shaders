@@ -14,7 +14,7 @@ uniform float rainStrength;
 uniform float thunderStrength;
 
 #ifdef ENABLE_VOXEL_LIGHT
-    layout(rgba8) uniform writeonly image3D voxelMapImg;
+    layout(r32ui) uniform uimage3D voxelMapImg;
 #endif
 
 out vec2 texcoord;
@@ -41,12 +41,12 @@ void main() {
     vec3 worldPos = playerPos.xyz + cameraPosition;
 
     #ifdef ENABLE_VOXEL_LIGHT
-        vec3 emitCol;
-        if (getPlacedBlockLightColor(id, emitCol)) {
+        uint emitBit = getPlacedBlockLightBit(id);
+        if (emitBit != 0u) {
             vec3 blockCenterWorld = worldPos + at_midBlock.xyz / 64.0;
-            ivec3 vCoord = ivec3(floor(blockCenterWorld)) - ivec3(floor(cameraPosition)) + ivec3(32);
+            ivec3 vCoord = worldToVoxelCell(blockCenterWorld, cameraPosition);
             if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
-                imageStore(voxelMapImg, vCoord, vec4(emitCol, 1.0));
+                imageAtomicOr(voxelMapImg, vCoord, emitBit);
             }
         }
     #endif

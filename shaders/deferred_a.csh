@@ -4,7 +4,7 @@
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 const ivec3 workGroups = ivec3(16, 16, 16);
 
-uniform sampler3D voxelMapTex;
+uniform usampler3D voxelMapTex;
 uniform sampler3D voxelLightATex;
 layout(rgba16f) uniform writeonly image3D voxelLightBImg;
 
@@ -32,10 +32,12 @@ void main() {
 
         vec3 maxN = max(max(max(px, nx), max(py, ny)), max(pz, nz));
         vec3 avgN = (px + nx + py + ny + pz + nz) / 6.0;
-        vec3 propagated = max(c0 * 0.55, mix(maxN, avgN, 0.24) * 0.895);
+        vec3 propagated = max(c0 * 0.55, mix(maxN, avgN, 0.24) * getVoxelDecay());
 
-        vec4 emitted = texelFetch(voxelMapTex, pos, 0);
-        vec3 result = (emitted.a > 0.5) ? max(propagated, emitted.rgb) : propagated;
+        uint emittedMask = texelFetch(voxelMapTex, pos, 0).r;
+        bool hasLight;
+        vec3 emittedCol = decodePlacedLightMask(emittedMask, hasLight);
+        vec3 result = hasLight ? max(propagated, emittedCol) : propagated;
 
         imageStore(voxelLightBImg, pos, vec4(result, 1.0));
     #endif

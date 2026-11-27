@@ -120,18 +120,32 @@ float fbm4(vec2 p) {
     return v;
 }
 
-vec3 getVoxelBlockLightTint(vec3 worldPos, vec3 worldNormal) {
+vec3 getVoxelBlockLightTint(vec3 worldPos, vec3 sampleNormal, bool needGrad, out vec3 voxelGrad) {
     vec3 defaultTint = vec3(1.0, 0.54, 0.18);
+    voxelGrad = vec3(0.0);
     #ifndef ENABLE_VOXEL_LIGHT
         return defaultTint;
     #else
-        vec3 vPosF = (worldPos + worldNormal * 0.45) - floor(cameraPosition) + vec3(32.0);
+        vec3 vPosF = worldToVoxelPosF(worldPos + sampleNormal * 0.50, cameraPosition);
         if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-            vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
+            vec3 uvc = vPosF / 64.0;
+            vec3 vRGB = texture(voxelLightBTex, uvc).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
+            float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
+            #ifdef ENABLE_BLOCKLIGHT_PBR
+                if (needGrad && edgeFade > 0.01) {
+                    const float stepV = 1.0 / 64.0;
+                    float lxP = dot(texture(voxelLightBTex, uvc + vec3( stepV, 0.0, 0.0)).rgb, vec3(0.3333));
+                    float lxN = dot(texture(voxelLightBTex, uvc + vec3(-stepV, 0.0, 0.0)).rgb, vec3(0.3333));
+                    float lyP = dot(texture(voxelLightBTex, uvc + vec3(0.0,  stepV, 0.0)).rgb, vec3(0.3333));
+                    float lyN = dot(texture(voxelLightBTex, uvc + vec3(0.0, -stepV, 0.0)).rgb, vec3(0.3333));
+                    float lzP = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0,  stepV)).rgb, vec3(0.3333));
+                    float lzN = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0, -stepV)).rgb, vec3(0.3333));
+                    voxelGrad = vec3(lxP - lxN, lyP - lyN, lzP - lzN) * edgeFade;
+                }
+            #endif
             if (vPeak > 0.002) {
                 vec3 normCol = vRGB / vPeak;
-                float edgeFade = 1.0 - smoothstep(23.0, 30.5, length(vPosF - vec3(32.0)));
                 return mix(defaultTint, normCol, smoothstep(0.002, 0.04, vPeak) * edgeFade);
             }
         }
@@ -342,10 +356,46 @@ void main() {
     float hemi = mix(0.58, 1.0, worldNormal.y * 0.5 + 0.5);
     vec3 endAmbient = vec3(0.11, 0.075, 0.21) * hemi * ao;
 
-    vec3 placedTint = isHand ? getVoxelBlockLightTint(cameraPosition, vec3(0.0, 1.0, 0.0)) : getVoxelBlockLightTint(worldPos, worldNormal);
-    vec3 torchLight = placedTint * pow(blockLight, 2.0) * 2.65;
+    vec3 voxelGrad = vec3(0.0);
+    bool needBlockGrad = (!isHand && !isEmissive && blockLight > 0.02);
+    vec3 placedTint = isHand
+        ? getVoxelBlockLightTint(cameraPosition, vec3(0.0, 1.0, 0.0), false, voxelGrad)
+        : getVoxelBlockLightTint(worldPos, worldNormal, needBlockGrad, voxelGrad);
+
+    vec3 blockLightDir = worldNormal;
+    float blockDirConf = 0.0;
+    float blockDiff = 1.0;
+    #ifdef ENABLE_BLOCKLIGHT_PBR
+        if (needBlockGrad) {
+            float voxLen = length(voxelGrad);
+            float voxStrength = smoothstep(0.004, 0.045, voxLen);
+            if (voxStrength > 0.001) {
+                vec3 voxDir = safeNormalize(voxelGrad);
+                blockLightDir = safeNormalize(voxDir * 0.90 + worldNormal * 0.18);
+                blockDirConf = voxStrength;
+                float NdotBL = max(dot(worldNormal, blockLightDir), 0.0);
+                blockDiff = mix(1.0, 0.42 + 0.78 * NdotBL, voxStrength);
+            }
+        }
+    #endif
+
+    vec3 placedBaseLight = placedTint * pow(blockLight, 2.0) * 2.65;
+    vec3 placedTorchLight = placedBaseLight * blockDiff;
+
+    vec3 handRawLight = computeDynamicHandLight(heldItemId, heldBlockLightValue, heldItemId2, heldBlockLightValue2, geomDist, 1.0);
+    vec3 handLightDir = viewDirWorld;
     float handFacing = isHand ? 0.78 : (0.35 + 0.65 * max(dot(worldNormal, viewDirWorld), 0.0));
-    torchLight += computeDynamicHandLight(heldItemId, heldBlockLightValue, heldItemId2, heldBlockLightValue2, geomDist, handFacing);
+    #ifdef ENABLE_BLOCKLIGHT_PBR
+        if (!isHand && (handRawLight.r + handRawLight.g + handRawLight.b) > 0.001) {
+            vec3 viewRight = safeNormalize(mat3(gbufferModelViewInverse)[0]);
+            vec3 viewUp    = safeNormalize(mat3(gbufferModelViewInverse)[1]);
+            vec3 handOffset = viewRight * 0.26 - viewUp * 0.20;
+            handLightDir = safeNormalize(handOffset - playerPos);
+            handFacing = 0.20 + 0.80 * max(dot(worldNormal, handLightDir), 0.0);
+        }
+    #endif
+    vec3 handTorchLight = handRawLight * handFacing;
+    vec3 torchLight = placedTorchLight + handTorchLight;
 
     float roughness = max(pow(1.0 - pbrSmooth, 2.0), 0.05);
     float glossCurve = pow(pbrSmooth, 2.8);
@@ -357,16 +407,31 @@ void main() {
     vec3 finalColor = albedo * kD * (endAmbient + bhDirectCol * (bhDiffuse + rimWrap) * ao + torchLight);
 
     if (pbrSmooth > 0.05 || isMetal) {
+        float directSpecWeight = isMetal ? 0.95 : (0.15 + 0.80 * glossCurve);
         vec3 ggxSpec = evalGGXSpecular(worldNormal, viewDirWorld, BH_DIR, roughness, F0);
-        finalColor += bhDirectCol * ggxSpec * (isMetal ? 0.95 : (0.15 + 0.80 * glossCurve));
+        finalColor += bhDirectCol * ggxSpec * directSpecWeight;
+
+        #ifdef ENABLE_BLOCKLIGHT_PBR
+            if (!isEmissive && blockLight > 0.03) {
+                vec3 blockGGX = evalGGXSpecular(worldNormal, viewDirWorld, blockLightDir, roughness, F0);
+                finalColor += placedBaseLight * blockGGX * directSpecWeight * (0.42 + 0.58 * blockDirConf) * 0.65;
+            }
+            if (!isHand && (handRawLight.r + handRawLight.g + handRawLight.b) > 0.001) {
+                vec3 handGGX = evalGGXSpecular(worldNormal, viewDirWorld, handLightDir, roughness, F0);
+                finalColor += handRawLight * handGGX * directSpecWeight * 0.85;
+            }
+        #endif
+
         float envW = isMetal ? (0.35 + 0.55 * pbrSmooth) : (glossCurve * 0.55);
         finalColor += (vec3(0.14, 0.08, 0.26) + torchLight * 0.25) * Fenv * envW * ao;
     }
 
     if (isEmissive) {
-        finalColor += albedo * 3.4;
+        vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.12));
+        finalColor = finalColor * 0.28 + emitAlbedo * 2.25;
     } else if (pbrEmissive > 0.005) {
-        finalColor += albedo * pbrEmissive * 3.6;
+        vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.10));
+        finalColor += emitAlbedo * pbrEmissive * 2.65;
     }
 
     color = vec4(finalColor, 1.0);
