@@ -12,6 +12,7 @@ uniform vec3 cameraPosition;
 uniform float frameTimeCounter;
 uniform float rainStrength;
 uniform float thunderStrength;
+uniform int renderStage;
 
 #ifdef ENABLE_VOXEL_LIGHT
     layout(r32ui) uniform uimage3D voxelMapImg;
@@ -50,12 +51,20 @@ void main() {
     matFlag = 0.5;
 
     #ifdef ENABLE_VOXEL_LIGHT
-        uint emitBit = getPlacedBlockLightBit(id);
-        if (emitBit != 0u) {
-            vec3 blockCenterWorld = worldPos + at_midBlock.xyz / 64.0;
-            ivec3 vCoord = worldToVoxelCell(blockCenterWorld, cameraPosition);
-            if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
+        bool isTerrainMesh = (dot(at_midBlock.xyz, at_midBlock.xyz) > 0.5);
+        #ifdef MC_RENDER_STAGE_TERRAIN_SOLID
+            bool isSolidTerrainStage = (renderStage == MC_RENDER_STAGE_TERRAIN_SOLID);
+        #else
+            bool isSolidTerrainStage = isTerrainMesh;
+        #endif
+        vec3 blockCenterWorld = worldPos + at_midBlock.xyz / 64.0;
+        ivec3 vCoord = worldToVoxelCell(blockCenterWorld, cameraPosition);
+        if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
+            uint emitBit = getPlacedBlockLightBit(id);
+            if (emitBit != 0u) {
                 imageAtomicOr(voxelMapImg, vCoord, emitBit);
+            } else if (isTerrainMesh && isSolidTerrainStage && abs(id - 10001.0) >= 0.5 && abs(id - 10002.0) >= 0.5 && abs(id - 10004.0) >= 0.5 && abs(id - 10000.0) >= 0.5 && abs(id - 10005.0) >= 0.5) {
+                imageAtomicOr(voxelMapImg, vCoord, 128u);
             }
         }
     #endif
@@ -79,8 +88,10 @@ void main() {
             vec2 stormLean = windDir * thunderStrength * 0.24 * gust;
             playerPos.xz += vec2(w1 * 0.075, w2 * 0.055) * windMult + stormLean;
         }
-    } else if (id >= 10009.5 && id <= 10016.5) {
+    } else if ((id >= 10009.5 && id <= 10016.5) || abs(id - 10018.0) < 0.5 || abs(id - 10019.0) < 0.5) {
         matFlag = 1.0;
+    } else if (abs(id - 10017.0) < 0.5) {
+        matFlag = 0.60;
     } else if (abs(id - 10004.0) < 0.5) {
         matFlag = 0.36;
     }

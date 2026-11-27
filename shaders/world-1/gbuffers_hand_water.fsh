@@ -70,13 +70,14 @@ void main() {
 
     float dayFactor = smoothstep(-0.08, 0.24, sunHeight);
     float sunsetFactor = clamp(1.0 - abs(sunHeight - 0.05) / 0.22, 0.0, 1.0);
-    float horizonFade = smoothstep(-0.04, 0.08, abs(sunHeight));
+    float sunHorizonFade  = smoothstep(0.018, 0.14, sunHeight)  * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, dot(lightDir, sunDir));
+    float moonHorizonFade = smoothstep(0.018, 0.14, -sunHeight) * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, -dot(lightDir, sunDir));
     float weatherAtten = clamp(1.0 - rainStrength * 0.80 - thunderStrength * 0.35, 0.015, 1.0);
 
     vec3 daySunCol = vec3(1.0, 0.94, 0.84) * 2.45;
     vec3 sunsetCol = vec3(1.0, 0.42, 0.12) * 2.35;
     vec3 nightMoonCol = vec3(0.32, 0.50, 0.92) * 0.38;
-    vec3 directCol = mix(nightMoonCol, mix(daySunCol, sunsetCol, sunsetFactor), dayFactor) * horizonFade * weatherAtten;
+    vec3 directCol = (mix(daySunCol, sunsetCol, sunsetFactor) * sunHorizonFade + nightMoonCol * moonHorizonFade) * weatherAtten;
 
     float blockLight = clamp(lmcoord.x, 0.0, 1.0);
     float skyLight = clamp(lmcoord.y, 0.0, 1.0);

@@ -44,6 +44,7 @@ in vec3 viewPosOut;
 in float isWater;
 in float isFlowing;
 in float isGlass;
+in float isPortal;
 
 /* RENDERTARGETS: 0,5 */
 layout(location = 0) out vec4 color;
@@ -148,12 +149,12 @@ vec3 sampleSkyAndCloudReflection(vec3 wPos, vec3 reflectDir, vec3 lightDir, vec3
     vec3 skyRefl = mix(nightSky, mix(daySky, sunsetSky, sunsetFactor), dayFactor);
     skyRefl = mix(skyRefl, pow(max(fogColor, vec3(0.0)), vec3(2.2)), horiz * 0.45);
     float reflSunDot = max(dot(reflectDir, sunDir), 0.0);
-    float reflLightDot = max(dot(reflectDir, lightDir), 0.0);
+    float reflMoonDot = max(dot(reflectDir, -sunDir), 0.0);
     float clearRefl = clamp(1.0 - rain * 0.85 - thunder * 0.5, 0.0, 1.0);
     skyRefl += vec3(1.0, 0.46, 0.14) * pow(reflSunDot, 4.0) * sunsetFactor * clearRefl * 1.15;
     skyRefl += mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.54, 0.22), sunsetFactor)
              * pow(reflSunDot, 32.0) * smoothstep(-0.08, 0.12, sunDir.y) * clearRefl * 1.45;
-    skyRefl += vec3(0.48, 0.68, 1.0) * pow(reflLightDot, 36.0) * (1.0 - dayFactor) * clearRefl * 0.52;
+    skyRefl += vec3(0.48, 0.68, 1.0) * pow(reflMoonDot, 36.0) * smoothstep(0.018, 0.14, -sunDir.y) * clearRefl * 0.52;
     skyRefl = mix(skyRefl, vec3(0.08, 0.10, 0.14) * (0.20 + 0.80 * dayFactor), rain * 0.78);
     skyRefl = mix(skyRefl, vec3(0.020, 0.026, 0.040) * (0.25 + 0.75 * dayFactor), thunder * 0.85);
 
@@ -589,13 +590,14 @@ void main() {
     float sunHeight = sunDir.y;
     float dayFactor = smoothstep(-0.08, 0.24, sunHeight);
     float sunsetFactor = clamp(1.0 - abs(sunHeight - 0.05) / 0.22, 0.0, 1.0);
-    float horizonFade = smoothstep(-0.04, 0.08, abs(sunHeight));
+    float sunHorizonFade  = smoothstep(0.018, 0.14, sunHeight)  * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, dot(lightDir, sunDir));
+    float moonHorizonFade = smoothstep(0.018, 0.14, -sunHeight) * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, -dot(lightDir, sunDir));
     float weatherAtten = clamp(1.0 - rainStrength * 0.80 - thunderStrength * 0.35, 0.015, 1.0);
 
     vec3 daySunCol = vec3(1.0, 0.94, 0.84) * 2.45;
     vec3 sunsetCol = vec3(1.0, 0.42, 0.12) * 2.35;
     vec3 nightMoonCol = vec3(0.32, 0.50, 0.92) * 0.38;
-    vec3 directCol = mix(nightMoonCol, mix(daySunCol, sunsetCol, sunsetFactor), dayFactor) * horizonFade * weatherAtten;
+    vec3 directCol = (mix(daySunCol, sunsetCol, sunsetFactor) * sunHorizonFade + nightMoonCol * moonHorizonFade) * weatherAtten;
 
     float skyLight = clamp(lmcoord.y, 0.0, 1.0);
     float blockLight = clamp(lmcoord.x, 0.0, 1.0);
@@ -732,7 +734,7 @@ void main() {
         terrainView.xyz /= terrainView.w;
         float waterDepth = (terrainDepth >= 0.9999) ? 40.0 : max(0.0, length(terrainView.xyz) - length(viewPosOut));
 
-        float shadow = getWaterShadow(playerPosOut, geomN) * cloudShad * smoothstep(-0.04, 0.08, abs(sunHeight));
+        float shadow = getWaterShadow(playerPosOut, geomN) * cloudShad * max(sunHorizonFade, moonHorizonFade);
 
         vec3 viewN = safeNormalize(mat3(gbufferModelView) * n);
         float refrScale = isWaterfall
@@ -862,6 +864,48 @@ void main() {
         return;
     }
 
+    // ========== 1.5 ネザーポータルの異次元空間歪み＆回転プラズマ渦 ==========
+    if (isPortal > 0.5) {
+        vec2 screenUV = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
+        vec2 pUV = (abs(baseNormal.x) > 0.5) ? worldPos.zy : worldPos.xy;
+        vec2 parOff = (abs(baseNormal.x) > 0.5) ? viewDirWorld.zy : viewDirWorld.xy;
+        vec2 flowP = pUV + parOff * 0.16;
+
+        float tP = frameTimeCounter;
+        const mat2 R_A = mat2(0.80, -0.60, 0.60, 0.80);
+        const mat2 R_B = mat2(0.60,  0.80, -0.80, 0.60);
+
+        vec2 q1 = (R_A * flowP) * 0.95 + vec2(tP * 0.24, -tP * 0.34);
+        vec2 q2 = (R_B * flowP) * 1.15 + vec2(-tP * 0.28, tP * 0.22);
+        vec2 swirlOff = vec2(fbm5(q1) - 0.5, fbm5(q2) - 0.5);
+
+        vec2 warped = flowP + swirlOff * 1.15;
+        float v1 = fbm5((R_A * warped) * 1.35 + vec2(tP * 0.18, -tP * 0.42));
+        float v2 = fbm5((R_B * warped) * 2.10 + vec2(-tP * 0.26, tP * 0.31) + 5.3);
+        float waveEnergy = sin(warped.x * 3.0 + warped.y * 2.6 - tP * 1.45 + v1 * 4.5) * 0.5 + 0.5;
+        float filament = smoothstep(0.48, 0.86, v1 * 0.55 + v2 * 0.45) * (0.65 + 0.35 * waveEnergy);
+        float corePulse = 0.90 + 0.10 * sin(tP * 1.6 + v1 * 6.2831);
+
+        vec2 refrOff = swirlOff * (0.026 / (1.0 + viewDist * 0.05));
+        vec2 refrUV = clamp(screenUV + refrOff, 0.002, 0.998);
+        vec3 bgWarp = texture(colortex4, refrUV).rgb;
+        if (any(isnan(bgWarp)) || any(isinf(bgWarp))) bgWarp = vec3(0.0);
+
+        vec3 voidDeep  = vec3(0.07, 0.012, 0.16);
+        vec3 voidMag   = vec3(0.68, 0.11, 0.96);
+        vec3 voidLilac = vec3(1.18, 0.55, 1.38);
+        vec3 vortexCol = mix(voidDeep, voidMag, smoothstep(0.24, 0.72, v1));
+        vortexCol = mix(vortexCol, voidLilac, filament * 0.78) * corePulse;
+
+        float fresnel = pow(1.0 - clamp(dot(viewDirWorld, baseNormal), 0.0, 1.0), 3.0);
+        vec3 portalCol = mix(bgWarp * vec3(0.80, 0.52, 1.05), vortexCol, 0.64 + filament * 0.28)
+                       + vec3(0.75, 0.22, 1.15) * fresnel * 0.45
+                       + torchLight * 0.10;
+        color = vec4(portalCol, clamp(0.68 + filament * 0.28, 0.68, 0.96));
+        glassMetaOut = vec4(0.0);
+        return;
+    }
+
     // ========== 2. ガラス＆板ガラス（環境光・反射を地形と100%完全統一！） ==========
     vec4 texCol = texture(gtexture, texcoord) * glcolor;
     vec2 screenUV = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
@@ -873,7 +917,7 @@ void main() {
 
         vec3 halfVec = safeNormalize(lightDir + viewDirWorld);
         float spec = pow(max(dot(baseNormal, halfVec), 0.0), 96.0) * shadow * skyLight;
-        float fresnel = clamp(0.04 + 0.96 * pow(1.0 - max(dot(viewDirWorld, baseNormal), 0.0), 4.2), 0.0, 1.0);
+        float fresnel = clamp(0.04 + 0.96 * pow(1.0 - clamp(dot(viewDirWorld, baseNormal), 0.0, 1.0), 4.2), 0.0, 1.0);
 
         vec3 reflectDir = reflect(-viewDirWorld, baseNormal);
         vec3 skyEnv = sampleSkyAndCloudReflection(worldPos, reflectDir, lightDir, sunDir, directCol, dayFactor, sunsetFactor, rainStrength, thunderStrength) * pow(skyLight, 1.35);
@@ -950,7 +994,7 @@ void main() {
 
     vec3 halfVec = safeNormalize(lightDir + viewDirWorld);
     float spec = pow(max(dot(baseNormal, halfVec), 0.0), 72.0) * shadow * skyLight;
-    float fresnel = clamp(0.04 + 0.96 * pow(1.0 - max(dot(viewDirWorld, baseNormal), 0.0), 4.0), 0.0, 1.0);
+    float fresnel = clamp(0.04 + 0.96 * pow(1.0 - clamp(dot(viewDirWorld, baseNormal), 0.0, 1.0), 4.0), 0.0, 1.0);
 
     vec3 reflectDir = reflect(-viewDirWorld, baseNormal);
     vec3 skyEnv = sampleSkyAndCloudReflection(worldPos, reflectDir, lightDir, sunDir, directCol, dayFactor, sunsetFactor, rainStrength, thunderStrength) * pow(skyLight, 1.35);

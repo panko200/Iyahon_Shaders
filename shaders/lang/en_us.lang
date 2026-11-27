@@ -11,6 +11,11 @@ value.CAVE_DARKNESS.1=Normal
 value.CAVE_DARKNESS.2=Deep Realistic Dark
 
 option.ENABLE_SSAO=Ambient Occlusion (SSAO)
+option.SSGI_STRENGTH=Indirect Color Bounce (SSGI)
+value.SSGI_STRENGTH.0=Off
+value.SSGI_STRENGTH.1=Subtle
+value.SSGI_STRENGTH.2=Normal
+value.SSGI_STRENGTH.3=Strong
 option.VOLUMETRIC_FOG=3D Volumetric Fog
 value.VOLUMETRIC_FOG.0=Off
 value.VOLUMETRIC_FOG.1=Subtle
@@ -45,6 +50,11 @@ option.AURORA_MODE=Night Aurora Borealis
 value.AURORA_MODE.0=Off
 value.AURORA_MODE.1=Cold Biomes Only
 value.AURORA_MODE.2=Always On (All Biomes)
+
+option.RAINBOW_MODE=Double Rainbow
+value.RAINBOW_MODE.0=Off
+value.RAINBOW_MODE.1=Rare After Rain (Default)
+value.RAINBOW_MODE.2=Always On (Showcase)
 
 option.ENABLE_LENS_DROPS=Camera Lens Raindrops
 option.ENABLE_GLASS_DROPS=Window Glass Raindrops
@@ -87,3 +97,7 @@ value.NORMAL_STRENGTH.2=Strong
 
 option.ENABLE_POM=Parallax Occlusion Mapping (POM)
 option.ENABLE_BLOCKLIGHT_PBR=Blocklight Normals & Specular
+option.CRYSTAL_SPARKLE=Snow/Ice/Sand Crystal Sparkle
+value.CRYSTAL_SPARKLE.0=Off
+value.CRYSTAL_SPARKLE.1=Subtle (Normal)
+value.CRYSTAL_SPARKLE.2=Sparkly (Strong)

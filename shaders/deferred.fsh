@@ -51,6 +51,7 @@ uniform int heldItemId;
 uniform int heldItemId2;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
+uniform int worldDay;
 
 in vec2 texcoord;
 
@@ -91,6 +92,12 @@ vec2 hash22(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec3 hash33(vec3 p3) {
+    p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yxz + 33.33);
+    return fract((p3.xxy + p3.yxx) * p3.zyx);
 }
 
 float valueNoise(vec2 p) {
@@ -203,7 +210,7 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.001);
     float NdotH = max(dot(N, H), 0.0);
-    float VdotH = max(dot(V, H), 0.0);
+    float VdotH = clamp(dot(V, H), 0.0, 1.0);
     if (NdotL <= 0.0) return vec3(0.0);
 
     float a = roughness * roughness;
@@ -217,7 +224,9 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     float gL = NdotL / (NdotL * (1.0 - k) + k);
     float G = gV * gL;
 
-    vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+    float omv = 1.0 - VdotH;
+    float omv2 = omv * omv;
+    vec3 F = F0 + (1.0 - F0) * (omv2 * omv2 * omv);
     return min((D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * NdotL, vec3(4.0));
 }
 
@@ -269,7 +278,8 @@ vec3 renderAurora(vec3 worldDir, float nightFactor, float rain, float ign) {
             float curtain = sheet1 * pleats1 + sheet2 * pleats2 * 0.72;
 
             float lowerEdge = smoothstep(0.0, 0.055, h);
-            float lowerPeak = 1.0 + exp(-pow((h - 0.065) * 18.0, 2.0)) * 1.35;
+            float dh = (h - 0.065) * 18.0;
+            float lowerPeak = 1.0 + exp(-(dh * dh)) * 1.35;
             float verticalStreaks = lowerEdge * exp(-h * 2.85) * lowerPeak;
 
             vec3 colGreen = vec3(0.06, 1.00, 0.48);
@@ -769,6 +779,65 @@ float computeSSAO(vec3 viewPos, vec3 viewNormal, float ign) {
     #endif
 }
 
+vec3 rainbowSpectrum(float t) {
+    float dr  = (t - 0.79) / 0.22;
+    float drv = (t - 0.10) / 0.09;
+    float dg  = (t - 0.53) / 0.24;
+    float db  = (t - 0.23) / 0.20;
+
+    float r = exp(-(dr * dr)) * 1.25 + exp(-(drv * drv)) * 0.52;
+    float g = exp(-(dg * dg)) * 1.25;
+    float b = exp(-(db * db)) * 1.25;
+
+    vec3 srgb = clamp(vec3(r, g, b), 0.0, 1.0);
+    // 物理光学スペクトルをリニア光へ変換（ACES＆ガンマ後に紫〜青〜水〜緑〜黄〜橙〜赤が自然に発色）
+    vec3 lin = pow(srgb, vec3(1.85));
+    // 太陽光スペクトルの自然な白散乱をわずかに混ぜてパステルな本物感にする
+    float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    return mix(vec3(luma), lin, 0.88);
+}
+
+vec3 renderRareRainbow(vec3 worldDir, vec3 sunDir, float wet, float rain, float thunder) {
+    #if RAINBOW_MODE == 0
+        return vec3(0.0);
+    #else
+        float rbVis = 0.0;
+        #if RAINBOW_MODE == 2
+            rbVis = (1.0 - thunder * 0.85)
+                  * smoothstep(0.01, 0.08, sunDir.y)
+                  * (1.0 - smoothstep(0.68, 0.86, sunDir.y))
+                  * smoothstep(0.005, 0.10, worldDir.y);
+        #else
+            float rbSeed = hash21(vec2(float(worldDay) * 0.73 + 5.1, floor(frameTimeCounter / 600.0) * 1.37));
+            if (rbSeed < 0.55) return vec3(0.0);
+
+            rbVis = smoothstep(0.12, 0.45, wet)
+                  * (1.0 - smoothstep(0.15, 0.62, rain))
+                  * (1.0 - thunder)
+                  * smoothstep(0.01, 0.10, sunDir.y)
+                  * (1.0 - smoothstep(0.55, 0.72, sunDir.y))
+                  * smoothstep(0.01, 0.12, worldDir.y);
+        #endif
+        if (rbVis < 0.005) return vec3(0.0);
+
+        float deg = degrees(acos(clamp(dot(worldDir, -sunDir), -0.9999, 0.9999)));
+
+        float t1 = (deg - 39.8) / 3.6;
+        float env1 = (t1 > 0.0 && t1 < 1.0) ? pow(max(sin(t1 * 3.14159265), 0.0), 1.15) : 0.0;
+        vec3 arc1 = (env1 > 0.0) ? rainbowSpectrum(t1) * env1 * 0.44 : vec3(0.0);
+
+        float t2 = (54.0 - deg) / 4.2;
+        float env2 = (t2 > 0.0 && t2 < 1.0) ? pow(max(sin(t2 * 3.14159265), 0.0), 1.25) : 0.0;
+        vec3 arc2 = (env2 > 0.0) ? rainbowSpectrum(t2) * env2 * 0.16 : vec3(0.0);
+
+        // 実際の虹と同じく、主虹の内側(40°未満)がほんのり明るく霞む物理散乱
+        float innerGlow = smoothstep(41.0, 36.5, deg) * 0.038;
+        vec3 innerScatter = vec3(0.96, 0.98, 1.04) * innerGlow;
+
+        return (arc1 + arc2 + innerScatter) * rbVis;
+    #endif
+}
+
 void main() {
     float depth = texture(depthtex0, texcoord).r;
     float depthNoHand = texture(depthtex2, texcoord).r;
@@ -785,13 +854,14 @@ void main() {
     float dayFactor = smoothstep(-0.08, 0.24, sunHeight);
     float nightFactor = 1.0 - smoothstep(-0.14, 0.05, sunHeight);
     float sunsetFactor = clamp(1.0 - abs(sunHeight - 0.05) / 0.22, 0.0, 1.0);
-    float horizonFade = smoothstep(-0.04, 0.08, abs(sunHeight));
+    float sunHorizonFade  = smoothstep(0.018, 0.14, sunHeight)  * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, dot(lightDir, sunDir));
+    float moonHorizonFade = smoothstep(0.018, 0.14, -sunHeight) * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, -dot(lightDir, sunDir));
     float weatherAtten = clamp(1.0 - rainStrength * 0.80 - thunderStrength * 0.35, 0.015, 1.0);
 
     vec3 daySunCol = vec3(1.0, 0.94, 0.84) * 2.45;
     vec3 sunsetCol = vec3(1.0, 0.42, 0.12) * 2.35;
     vec3 nightMoonCol = vec3(0.32, 0.50, 0.92) * 0.38;
-    vec3 directColor = mix(nightMoonCol, mix(daySunCol, sunsetCol, sunsetFactor), dayFactor) * horizonFade * weatherAtten;
+    vec3 directColor = (mix(daySunCol, sunsetCol, sunsetFactor) * sunHorizonFade + nightMoonCol * moonHorizonFade) * weatherAtten;
 
     if (depth >= 1.0 || matFlag < 0.25) {
         vec3 lin = pow(max(rawColor.rgb, vec3(0.0)), vec3(2.2));
@@ -806,7 +876,10 @@ void main() {
 
             vec4 clouds = renderAllClouds(worldDir, 8000.0, lightDir, sunDir, directColor, dayFactor, nightFactor, sunsetFactor, rainStrength, thunderStrength, ign, false);
             lin = lin * (1.0 - clouds.a) + clouds.rgb;
+            lin += renderRareRainbow(worldDir, sunDir, wetness, rainStrength, thunderStrength);
         }
+        if (any(isnan(lin)) || any(isinf(lin))) lin = vec3(0.0);
+        lin = clamp(lin, vec3(0.0), vec3(64.0));
         color = vec4(lin, 1.0);
         sceneCopy = vec4(lin, 0.0);
         return;
@@ -826,6 +899,7 @@ void main() {
 
     bool isHand = (depth < depthNoHand - 0.0001);
     bool isFoliage = (matFlag > 0.65 && matFlag < 0.88);
+    bool isSparkle = (abs(matFlag - 0.60) < 0.04);
     bool isEmissive = (matFlag >= 0.88);
 
     vec3 ndcPos = vec3(texcoord, depth) * 2.0 - 1.0;
@@ -834,6 +908,7 @@ void main() {
     vec3 playerPos = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz;
     vec3 worldPos = playerPos + cameraPosition;
     float geomDist = length(playerPos);
+    float worldFootprint = clamp(geomDist * (1.8 / max(viewHeight, 1.0)), 0.001, 1.0);
     vec3 viewDirWorld = safeNormalize(-playerPos);
 
     float NdotL = dot(worldNormal, lightDir);
@@ -957,13 +1032,16 @@ void main() {
         directLight += directColor * shadow * (backLight + sunForward) * 0.58;
     }
 
-    float effSmooth = max(pbrSmooth, wetSurface * 0.45);
-    float roughness = max(pow(1.0 - effSmooth, 2.0), 0.05);
-    float glossCurve = pow(effSmooth, 2.8);
+    float effSmooth = clamp(max(pbrSmooth, wetSurface * 0.45), 0.0, 1.0);
+    float invSmooth = 1.0 - effSmooth;
+    float roughness = max(invSmooth * invSmooth, 0.05);
+    float glossCurve = pow(max(effSmooth, 0.0), 2.8);
 
     vec3 F0 = isMetal ? albedo : vec3(clamp(pbrF0Raw, 0.02, 0.16));
-    float NdotV = max(dot(worldNormal, viewDirWorld), 0.0);
-    vec3 Fenv = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+    float NdotV = clamp(dot(worldNormal, viewDirWorld), 0.0, 1.0);
+    float omvEnv = 1.0 - NdotV;
+    float omvEnv2 = omvEnv * omvEnv;
+    vec3 Fenv = F0 + (max(vec3(1.0 - roughness), F0) - F0) * (omvEnv2 * omvEnv2 * omvEnv);
 
     vec3 kD = isMetal ? vec3(0.16) : (1.0 - Fenv * glossCurve * 0.65);
     vec3 finalColor = albedo * kD * (ambientLight + directLight + torchLight);
@@ -1016,6 +1094,59 @@ void main() {
         }
     }
 
+    #if CRYSTAL_SPARKLE > 0
+        if (isSparkle && !isHand && geomDist < 26.0) {
+            float spFade = smoothstep(0.6, 2.0, geomDist) * (1.0 - smoothstep(10.0, 24.0, geomDist));
+            float aaCoarse = smoothstep(0.095, 0.022, worldFootprint);
+            float aaFine   = smoothstep(0.055, 0.014, worldFootprint);
+            if (spFade * aaCoarse > 0.01) {
+                vec3 spLight = vec3(0.0);
+                vec3 p1 = worldPos * 8.5;
+                vec3 c1 = floor(p1);
+                vec3 f1 = fract(p1) - 0.5;
+                vec3 r1 = hash33(c1);
+                if (r1.x > 0.72) {
+                    vec3 d1 = f1 - (r1 - 0.5) * 0.55;
+                    float bead1 = exp(-dot(d1, d1) * 20.0) * aaCoarse;
+                    if (bead1 > 0.01) {
+                        vec3 cN = safeNormalize(worldNormal + (r1 * 2.0 - 1.0) * 0.55);
+                        vec3 hSun = safeNormalize(lightDir + viewDirWorld);
+                        spLight += directColor * shadow * pow(max(dot(cN, hSun), 0.0), 32.0) * bead1 * 1.45;
+                        if (blockLight > 0.04) {
+                            vec3 hBlk = safeNormalize(blockLightDir + viewDirWorld);
+                            spLight += placedBaseLight * pow(max(dot(cN, hBlk), 0.0), 28.0) * bead1 * 0.85;
+                        }
+                        if ((handRawLight.r + handRawLight.g + handRawLight.b) > 0.005) {
+                            vec3 hHnd = safeNormalize(handLightDir + viewDirWorld);
+                            spLight += handRawLight * pow(max(dot(cN, hHnd), 0.0), 28.0) * bead1 * 1.05;
+                        }
+                    }
+                }
+
+                if (aaFine > 0.02) {
+                    vec3 p2 = worldPos * 13.5 + vec3(11.3, 5.7, 19.1);
+                    vec3 c2 = floor(p2);
+                    vec3 f2 = fract(p2) - 0.5;
+                    vec3 r2 = hash33(c2);
+                    if (r2.y > 0.76) {
+                        vec3 d2 = f2 - (r2 - 0.5) * 0.55;
+                        float bead2 = exp(-dot(d2, d2) * 22.0) * aaFine;
+                        if (bead2 > 0.01) {
+                            vec3 cN2 = safeNormalize(worldNormal + (r2 * 2.0 - 1.0) * 0.60);
+                            vec3 hSun2 = safeNormalize(lightDir + viewDirWorld);
+                            spLight += directColor * shadow * pow(max(dot(cN2, hSun2), 0.0), 36.0) * bead2 * 1.25;
+                        }
+                    }
+                }
+
+                float warmTint = smoothstep(0.05, 0.25, albedo.r - albedo.b);
+                vec3 grainCol = mix(vec3(0.88, 0.96, 1.08), vec3(1.08, 0.95, 0.72), warmTint);
+                float spGain = (CRYSTAL_SPARKLE == 2) ? 1.25 : 0.62;
+                finalColor += spLight * grainCol * spFade * spGain;
+            }
+        }
+    #endif
+
     if (isEmissive) {
         vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.12));
         finalColor = finalColor * 0.28 + emitAlbedo * 2.15;
@@ -1029,6 +1160,8 @@ void main() {
         finalColor = finalColor * (1.0 - frontClouds.a) + frontClouds.rgb;
     }
 
+    if (any(isnan(finalColor)) || any(isinf(finalColor))) finalColor = vec3(0.0);
+    finalColor = clamp(finalColor, vec3(0.0), vec3(64.0));
     color = vec4(finalColor, 1.0);
     sceneCopy = vec4(finalColor, puddle);
 }

@@ -158,7 +158,7 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.001);
     float NdotH = max(dot(N, H), 0.0);
-    float VdotH = max(dot(V, H), 0.0);
+    float VdotH = clamp(dot(V, H), 0.0, 1.0);
     if (NdotL <= 0.0) return vec3(0.0);
 
     float a = roughness * roughness;
@@ -169,7 +169,9 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     float k = (roughness + 1.0);
     k = (k * k) * 0.125;
     float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
-    vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+    float omv = 1.0 - VdotH;
+    float omv2 = omv * omv;
+    vec3 F = F0 + (1.0 - F0) * (omv2 * omv2 * omv);
     return min((D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * NdotL, vec3(4.0));
 }
 
@@ -320,6 +322,8 @@ void main() {
         vec4 viewPos4 = gbufferProjectionInverse * vec4(texcoord * 2.0 - 1.0, 1.0, 1.0);
         vec3 worldDir = safeNormalize(mat3(gbufferModelViewInverse) * normalize(viewPos4.xyz / viewPos4.w));
         vec3 skyLin = (depth >= 1.0) ? renderEndUniverse(worldDir, frameTimeCounter) : pow(max(rawColor.rgb, vec3(0.0)), vec3(2.2));
+        if (any(isnan(skyLin)) || any(isinf(skyLin))) skyLin = vec3(0.0);
+        skyLin = clamp(skyLin, vec3(0.0), vec3(64.0));
         color = vec4(skyLin, 1.0);
         sceneCopy = vec4(skyLin, 0.0);
         return;
@@ -397,11 +401,14 @@ void main() {
     vec3 handTorchLight = handRawLight * handFacing;
     vec3 torchLight = placedTorchLight + handTorchLight;
 
-    float roughness = max(pow(1.0 - pbrSmooth, 2.0), 0.05);
-    float glossCurve = pow(pbrSmooth, 2.8);
+    float invSmooth = 1.0 - pbrSmooth;
+    float roughness = max(invSmooth * invSmooth, 0.05);
+    float glossCurve = pow(max(pbrSmooth, 0.0), 2.8);
     vec3 F0 = isMetal ? albedo : vec3(clamp(pbrF0Raw, 0.02, 0.16));
-    float NdotV = max(dot(worldNormal, viewDirWorld), 0.0);
-    vec3 Fenv = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+    float NdotV = clamp(dot(worldNormal, viewDirWorld), 0.0, 1.0);
+    float omvEnv = 1.0 - NdotV;
+    float omvEnv2 = omvEnv * omvEnv;
+    vec3 Fenv = F0 + (max(vec3(1.0 - roughness), F0) - F0) * (omvEnv2 * omvEnv2 * omvEnv);
     vec3 kD = isMetal ? vec3(0.16) : (1.0 - Fenv * glossCurve * 0.65);
 
     vec3 finalColor = albedo * kD * (endAmbient + bhDirectCol * (bhDiffuse + rimWrap) * ao + torchLight);
@@ -434,6 +441,8 @@ void main() {
         finalColor += emitAlbedo * pbrEmissive * 2.65;
     }
 
+    if (any(isnan(finalColor)) || any(isinf(finalColor))) finalColor = vec3(0.0);
+    finalColor = clamp(finalColor, vec3(0.0), vec3(64.0));
     color = vec4(finalColor, 1.0);
     sceneCopy = vec4(finalColor, 0.0);
 }

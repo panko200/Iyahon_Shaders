@@ -12,6 +12,7 @@ uniform vec3 cameraPosition;
 uniform float frameTimeCounter;
 uniform float rainStrength;
 uniform float thunderStrength;
+uniform int renderStage;
 
 #ifdef ENABLE_VOXEL_LIGHT
     layout(r32ui) uniform uimage3D voxelMapImg;
@@ -41,12 +42,27 @@ void main() {
     vec3 worldPos = playerPos.xyz + cameraPosition;
 
     #ifdef ENABLE_VOXEL_LIGHT
-        uint emitBit = getPlacedBlockLightBit(id);
-        if (emitBit != 0u) {
+        bool isTerrainMesh = (dot(at_midBlock.xyz, at_midBlock.xyz) > 0.5);
+        #ifdef MC_RENDER_STAGE_TERRAIN_SOLID
+            bool isSolidTerrainStage = (renderStage == MC_RENDER_STAGE_TERRAIN_SOLID);
+            bool isAnyTerrainStage = (renderStage == MC_RENDER_STAGE_TERRAIN_SOLID
+                                   || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED
+                                   || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
+                                   || renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT);
+        #else
+            bool isSolidTerrainStage = isTerrainMesh;
+            bool isAnyTerrainStage = isTerrainMesh;
+        #endif
+        if (isTerrainMesh && isAnyTerrainStage) {
             vec3 blockCenterWorld = worldPos + at_midBlock.xyz / 64.0;
             ivec3 vCoord = worldToVoxelCell(blockCenterWorld, cameraPosition);
             if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
-                imageAtomicOr(voxelMapImg, vCoord, emitBit);
+                uint emitBit = getPlacedBlockLightBit(id);
+                if (emitBit != 0u) {
+                    imageAtomicOr(voxelMapImg, vCoord, emitBit);
+                } else if (isSolidTerrainStage && abs(id - 10001.0) >= 0.5 && abs(id - 10002.0) >= 0.5 && abs(id - 10004.0) >= 0.5 && abs(id - 10000.0) >= 0.5 && abs(id - 10005.0) >= 0.5) {
+                    imageAtomicOr(voxelMapImg, vCoord, 128u);
+                }
             }
         }
     #endif

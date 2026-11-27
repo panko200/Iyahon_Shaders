@@ -45,6 +45,9 @@ void main() {
         uint emittedMask = texelFetch(voxelMapTex, pos, 0).r;
         bool hasLight;
         vec3 emittedCol = decodePlacedLightMask(emittedMask, hasLight);
+        if (!hasLight && ((emittedMask & 128u) != 0u)) {
+            propagated *= getVoxelWallPass();
+        }
         vec3 result = hasLight ? max(propagated, emittedCol) : propagated;
 
         imageStore(voxelLightAImg, pos, vec4(result, 1.0));

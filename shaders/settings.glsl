@@ -3,6 +3,7 @@
 // =====================================================
 
 #define ENABLE_SSAO
+#define SSGI_STRENGTH 2 // [0 1 2 3]
 #define CAVE_DARKNESS 1 // [0 1 2]
 #define VOLUMETRIC_FOG 2 // [0 1 2 3]
 #define ENABLE_GODRAYS
@@ -15,6 +16,7 @@
 #define GIANT_CLOUDS 1 // [0 1 2]
 #define CLOUD_SHADOW_STRENGTH 2 // [0 1 2]
 #define AURORA_MODE 1 // [0 1 2]
+#define RAINBOW_MODE 1 // [0 1 2]
 #define ENABLE_LENS_DROPS
 #define ENABLE_GLASS_DROPS
 #define ENABLE_PUDDLES
@@ -30,6 +32,7 @@
 #define NORMAL_STRENGTH 1 // [0 1 2]
 #define ENABLE_POM
 #define ENABLE_BLOCKLIGHT_PBR
+#define CRYSTAL_SPARKLE 1 // [0 1 2]
 
 bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
     emitCol = vec3(0.0);
@@ -42,7 +45,7 @@ bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
     } else if (abs(id - 10012.0) < 0.5) {
         emitCol = vec3(0.52, 0.94, 1.00);
         return true;
-    } else if (abs(id - 10013.0) < 0.5) {
+    } else if (abs(id - 10013.0) < 0.5 || abs(id - 10018.0) < 0.5 || abs(id - 10019.0) < 0.5) {
         emitCol = vec3(0.84, 0.32, 1.00);
         return true;
     } else if (abs(id - 10014.0) < 0.5) {
@@ -62,7 +65,7 @@ uint getPlacedBlockLightBit(float id) {
     if (abs(id - 10010.0) < 0.5) return 1u;
     if (abs(id - 10011.0) < 0.5) return 2u;
     if (abs(id - 10012.0) < 0.5) return 4u;
-    if (abs(id - 10013.0) < 0.5) return 8u;
+    if (abs(id - 10013.0) < 0.5 || abs(id - 10018.0) < 0.5 || abs(id - 10019.0) < 0.5) return 8u;
     if (abs(id - 10014.0) < 0.5) return 16u;
     if (abs(id - 10015.0) < 0.5) return 32u;
     if (abs(id - 10016.0) < 0.5) return 64u;
@@ -163,6 +166,18 @@ float getVoxelDecay() {
         return 0.650;
     #else
         return 0.805;
+    #endif
+}
+
+float getVoxelWallPass() {
+    #if VOXEL_LIGHT_RANGE == 0
+        return 0.06;
+    #elif VOXEL_LIGHT_RANGE == 2
+        return 0.52;
+    #elif VOXEL_LIGHT_RANGE == 3
+        return 0.68;
+    #else
+        return 0.48;
     #endif
 }
 

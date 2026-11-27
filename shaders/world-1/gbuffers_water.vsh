@@ -22,6 +22,7 @@ out vec3 viewPosOut;
 out float isWater;
 out float isFlowing;
 out float isGlass;
+out float isPortal;
 
 vec3 safeNormalize(vec3 v) {
     float len = length(v);
@@ -55,6 +56,7 @@ void main() {
     isWater   = (waterStill || waterFlow) ? 1.0 : 0.0;
     isFlowing = waterFlow ? 1.0 : 0.0;
     isGlass   = (abs(id - 10004.0) < 0.5) ? 1.0 : 0.0;
+    isPortal  = (abs(id - 10018.0) < 0.5) ? 1.0 : 0.0;
 
     // 静止水のみ近距離＆嵐でわずかにうねらせる（流れる水の傾斜は1ミリも崩さない！）
     if (waterStill && wNormal.y > 0.5) {

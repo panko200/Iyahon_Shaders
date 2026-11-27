@@ -1,6 +1,8 @@
 #version 330 compatibility
 #include "/settings.glsl"
 
+const bool colortex4MipmapEnabled = true;
+
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
@@ -31,12 +33,15 @@ uniform float wetness;
 uniform float thunderStrength;
 uniform vec4 lightningBoltPosition;
 uniform float far;
+uniform float viewWidth;
+uniform float viewHeight;
 uniform int isEyeInWater;
 uniform ivec2 eyeBrightnessSmooth;
 uniform int heldItemId;
 uniform int heldItemId2;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
+uniform int biome;
 
 in vec2 texcoord;
 
@@ -320,6 +325,78 @@ vec3 computePrismCaustics(vec2 xz, float t) {
     return pow(clamp(prism, 0.0, 1.2), vec3(1.5)) * 0.55;
 }
 
+vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float ign) {
+    #if SSGI_STRENGTH == 0
+        return vec3(0.0);
+    #else
+        float dist = length(playerPos);
+        if (dist < 0.35 || dist > 64.0) return vec3(0.0);
+
+        float ssgiStrength = 0.52;
+        #if SSGI_STRENGTH == 1
+            ssgiStrength = 0.26;
+        #elif SSGI_STRENGTH == 3
+            ssgiStrength = 0.88;
+        #endif
+
+        float distFade = 1.0 - smoothstep(42.0, 64.0, dist);
+        float aspect = viewWidth / max(viewHeight, 1.0);
+        float maxRadiusUV = clamp(0.24 / (1.0 + dist * 0.035), 0.055, 0.24);
+
+        vec3 giSum = vec3(0.0);
+        float wSum = 0.0;
+        const int GI_TAPS = 12;
+        float startAng = ign * 6.2831853;
+
+        for (int i = 0; i < GI_TAPS; i++) {
+            float fi = (float(i) + 0.5) / float(GI_TAPS);
+            float r = mix(sqrt(fi), fi * fi, 0.35) * maxRadiusUV;
+            float ang = startAng + float(i) * 2.3999632;
+            vec2 off = vec2(cos(ang) / aspect, sin(ang)) * r;
+            vec2 sUV = uv + off;
+            if (sUV.x < 0.01 || sUV.x > 0.99 || sUV.y < 0.01 || sUV.y > 0.99) continue;
+
+            float sd = texture(depthtex1, sUV).r;
+            if (sd >= 0.9999) continue;
+
+            vec4 sView4 = gbufferProjectionInverse * vec4(vec3(sUV, sd) * 2.0 - 1.0, 1.0);
+            if (abs(sView4.w) < 1e-5) continue;
+            vec3 sPlayer = (gbufferModelViewInverse * vec4(sView4.xyz / sView4.w, 1.0)).xyz;
+            vec3 diff = sPlayer - playerPos;
+            float dLen = length(diff);
+            if (dLen < 0.15 || dLen > 14.0) continue;
+
+            vec3 dir = diff / dLen;
+            float recvCos = max(dot(worldNormal, dir), 0.0);
+            if (recvCos < 0.02) continue;
+
+            vec3 sNorm = safeNormalize(texture(colortex1, sUV).rgb * 2.0 - 1.0);
+            float emitCos = clamp(dot(sNorm, -dir) * 0.70 + 0.35, 0.05, 1.0);
+
+            float mip = clamp(3.4 + fi * 2.4, 3.4, 5.8);
+            vec3 sRad = textureLod(colortex4, sUV, mip).rgb;
+            if (any(isnan(sRad)) || any(isinf(sRad))) continue;
+            sRad = clamp(sRad, vec3(0.0), vec3(6.0));
+            float sLuma = max(dot(sRad, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+            sRad = max(mix(vec3(sLuma), sRad, 1.25), vec3(0.0)) / (1.0 + sLuma * 0.95);
+
+            float nearRamp = smoothstep(0.15, 0.75, dLen);
+            float falloff = nearRamp * (1.0 - smoothstep(2.0, 14.0, dLen)) / (1.0 + dLen * dLen * 0.06);
+            float w = recvCos * emitCos * falloff;
+            giSum += sRad * w;
+            wSum += w;
+        }
+
+        if (wSum < 0.001) return vec3(0.0);
+        vec3 indirect = giSum / max(wSum, 0.45);
+        float baseLuma = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
+        vec3 surfHue = mix(vec3(1.0), clamp(baseCol / max(baseLuma, 0.015), vec3(0.35), vec3(1.60)), 0.55);
+        vec3 giOut = indirect * surfHue * 0.44 * ssgiStrength * distFade;
+        if (any(isnan(giOut)) || any(isinf(giOut))) return vec3(0.0);
+        return max(giOut, vec3(0.0));
+    #endif
+}
+
 void main() {
     vec3 col = texture(colortex0, texcoord).rgb;
     float depth = texture(depthtex0, texcoord).r;
@@ -351,19 +428,28 @@ void main() {
     float sunHeight = sunDir.y;
     float dayFactor = smoothstep(-0.08, 0.24, sunHeight);
     float sunsetFactor = clamp(1.0 - abs(sunHeight - 0.05) / 0.24, 0.0, 1.0);
-    float horizonFade = smoothstep(-0.04, 0.08, abs(sunHeight));
+    float sunHorizonFade  = smoothstep(0.018, 0.14, sunHeight)  * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, dot(lightDir, sunDir));
+    float moonHorizonFade = smoothstep(0.018, 0.14, -sunHeight) * smoothstep(0.018, 0.075, lightDir.y) * step(0.0, -dot(lightDir, sunDir));
     float weatherAtten = clamp(1.0 - rainStrength * 0.76 - thunderStrength * 0.35, 0.02, 1.0);
 
     vec3 dayRayCol = vec3(1.0, 0.92, 0.76);
     vec3 sunsetRayCol = vec3(1.0, 0.45, 0.15);
     vec3 nightRayCol = vec3(0.28, 0.46, 0.88) * 0.35;
-    vec3 rayColor = mix(nightRayCol, mix(dayRayCol, sunsetRayCol, sunsetFactor), dayFactor) * horizonFade * weatherAtten;
+    vec3 rayColor = (mix(dayRayCol, sunsetRayCol, sunsetFactor) * sunHorizonFade + nightRayCol * moonHorizonFade) * weatherAtten;
 
     bool isNether = (fogColor.r > fogColor.b * 1.8 + 0.08 && fogColor.g < 0.16);
     float playerOutdoor = isNether ? 1.0 : smoothstep(14.0, 165.0, float(eyeBrightnessSmooth.y));
 
     bool isSolidSurface = (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 40.0);
     bool didPuddleSSR = false;
+    float ign = getIGN(gl_FragCoord.xy);
+
+    #if SSGI_STRENGTH > 0
+        if (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && texture(colortex2, texcoord).b < 0.88) {
+            vec3 ssgiWorldN = safeNormalize(texture(colortex1, texcoord).rgb * 2.0 - 1.0);
+            col += computeSSGI(texcoord, playerPos, ssgiWorldN, col, ign);
+        }
+    #endif
 
     #ifdef ENABLE_PUDDLES
         float puddle = texture(colortex4, texcoord).a;
@@ -387,7 +473,7 @@ void main() {
             vec3 reflCol = mix(fallbackRefl, ssr.rgb, ssr.a * 0.92);
 
             vec3 viewDirW = safeNormalize(-playerPos);
-            float fresnel = clamp(0.18 + 0.82 * pow(1.0 - max(dot(viewDirW, puddleWorldN), 0.0), 3.2), 0.0, 1.0);
+            float fresnel = clamp(0.18 + 0.82 * pow(1.0 - clamp(dot(viewDirW, puddleWorldN), 0.0, 1.0), 3.2), 0.0, 1.0);
 
             vec2 lm = texture(colortex2, texcoord).rg;
             vec3 ringGlow = vec3(0.07, 0.10, 0.16) * (0.45 + 0.55 * dayFactor)
@@ -417,7 +503,7 @@ void main() {
                 if (ssr.a > 0.01) {
                     vec3 viewDirW = safeNormalize(-playerPos);
                     float f0 = isMetal ? 0.55 : clamp(meta5.g, 0.04, 0.16);
-                    float fresnel = clamp(f0 + (1.0 - f0) * pow(1.0 - max(dot(viewDirW, wNormal), 0.0), 4.5), 0.0, 0.82);
+                    float fresnel = clamp(f0 + (1.0 - f0) * pow(1.0 - clamp(dot(viewDirW, wNormal), 0.0, 1.0), 4.5), 0.0, 0.82);
                     float mixAmt = reflStrength * fresnel * ssr.a * (isMetal ? 0.65 : 0.42);
                     col = mix(col, ssr.rgb, mixAmt);
                 }
@@ -480,8 +566,6 @@ void main() {
         col = mix(col, linFog, borderFade * fogApplyWeight);
     }
 
-    float ign = getIGN(gl_FragCoord.xy);
-
     #if VOLUMETRIC_FOG > 0
         float vfSetting = 1.0;
         #if VOLUMETRIC_FOG == 1
@@ -496,8 +580,8 @@ void main() {
         float marchMax = (fogDepth >= 1.0) ? vfMaxDist : min(fogDist, vfMaxDist);
 
         if (marchMax > 1.2) {
-            const int VF_STEPS = 16;
-            const float INV_VF = 1.0 / 16.0;
+            const int VF_STEPS = 20;
+            const float INV_VF = 1.0 / 20.0;
             float cosTheta = dot(worldDir, lightDir);
             float phase = mix(hgPhase(cosTheta, 0.65), hgPhase(cosTheta, 0.15), 0.38);
 
@@ -525,16 +609,22 @@ void main() {
 
             vec3 windDrift = vec3(frameTimeCounter * (0.45 + thunderStrength * 0.9), frameTimeCounter * 0.06, frameTimeCounter * (0.22 + thunderStrength * 0.35));
             bool doCloudRay = (!isNether && isEyeInWater == 0 && effOutdoor > 0.08 && thunderStrength < 0.85);
+            float inDeepDarkBiome = 0.0;
+            #ifdef BIOME_DEEP_DARK
+                inDeepDarkBiome = (biome == BIOME_DEEP_DARK) ? 1.0 : 0.0;
+            #endif
 
             vec3 inScatter = vec3(0.0);
             float transmittance = 1.0;
 
             for (int i = 0; i < VF_STEPS; i++) {
                 float u0 = (float(i) + ign) * INV_VF;
-                float u1 = (float(i + 1) + ign) * INV_VF;
+                if (u0 >= 1.0) break;
+                float u1 = min((float(i + 1) + ign) * INV_VF, 1.0);
                 float d0 = marchMax * mix(u0, u0 * u0, 0.55);
                 float d1 = marchMax * mix(u1, u1 * u1, 0.55);
-                float stepLen = max(d1 - d0, 0.05);
+                float stepLen = d1 - d0;
+                if (stepLen <= 0.001) break;
                 float dMid = 0.5 * (d0 + d1);
 
                 vec3 sampleP = worldDir * dMid;
@@ -547,6 +637,10 @@ void main() {
 
                 float sigma = baseDensity * heightFalloff * noiseMod;
                 if (isEyeInWater == 1) sigma = baseDensity * (0.75 + 0.5 * fogN);
+                float deepMask = (!isNether && isEyeInWater == 0 && inDeepDarkBiome > 0.5)
+                    ? (1.0 - smoothstep(-16.0, 12.0, worldP.y)) * (1.0 - effOutdoor)
+                    : 0.0;
+                sigma += 0.0011 * vfSetting * deepMask * (0.55 + 0.85 * fogN);
 
                 vec3 directScatter = vec3(0.0);
                 #ifdef ENABLE_GODRAYS
@@ -561,17 +655,28 @@ void main() {
                 #endif
 
                 vec3 voxelGlow = vec3(0.0);
-                if (dMid < 31.0 * getVoxelScale()) {
+                if (d0 < 31.0 * getVoxelScale()) {
                     float localCaveHumidity = isNether ? 1.2 : (1.0 - smoothstep(35.0, 62.0, worldP.y)) * 0.75;
                     float localHumidity = clamp(weatherHumidity * effOutdoor + localCaveHumidity + 0.25, 0.35, 2.2);
                     float nearSoft = smoothstep(0.6, 2.8, dMid);
                     float fogCarrier = (0.32 + 0.92 * fogN) * localHumidity * nearSoft;
 
                     #ifdef ENABLE_VOXEL_LIGHT
-                        vec3 vPosF = worldToVoxelPosF(worldP, cameraPosition);
-                        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-                            vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
-                            voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.6)) * fogCarrier * (isNether ? 0.92 : 0.68);
+                        vec3 vPosA = worldToVoxelPosF(worldDir * mix(d0, d1, 0.25) + cameraPosition, cameraPosition);
+                        vec3 vPosB = worldToVoxelPosF(worldDir * mix(d0, d1, 0.75) + cameraPosition, cameraPosition);
+                        vec3 vRGB = vec3(0.0);
+                        float vCnt = 0.0;
+                        if (all(greaterThan(vPosA, vec3(1.0))) && all(lessThan(vPosA, vec3(63.0)))) {
+                            vRGB += texture(voxelLightBTex, vPosA / 64.0).rgb;
+                            vCnt += 1.0;
+                        }
+                        if (all(greaterThan(vPosB, vec3(1.0))) && all(lessThan(vPosB, vec3(63.0)))) {
+                            vRGB += texture(voxelLightBTex, vPosB / 64.0).rgb;
+                            vCnt += 1.0;
+                        }
+                        if (vCnt > 0.5) {
+                            vRGB /= vCnt;
+                            voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.1)) * fogCarrier * (isNether ? 0.80 : 0.58);
                         }
                     #endif
 
@@ -584,6 +689,10 @@ void main() {
                 float ext = sigma * stepLen;
                 float stepTrans = exp(-ext);
                 vec3 stepLight = ambFogBase + directScatter;
+                if (deepMask > 0.01) {
+                    stepLight = mix(stepLight, vec3(0.006, 0.017, 0.026) + directScatter, deepMask * 0.55);
+                    voxelGlow += vec3(0.018, 0.095, 0.115) * pow(fogN, 5.0) * deepMask * 0.22;
+                }
                 inScatter += transmittance * (stepLight * (1.0 - stepTrans) + voxelGlow * (0.0085 * vfSetting * stepLen));
                 transmittance *= stepTrans;
 
@@ -629,6 +738,8 @@ void main() {
         col += glareCol * pow(sunDot, 42.0) * sunVisible * 0.82 * fogApplyWeight;
     }
 
+    if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
+    col = max(col, vec3(0.0));
     color = vec4(col, 1.0);
 
     #ifdef ENABLE_BLOOM

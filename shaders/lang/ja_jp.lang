@@ -15,6 +15,12 @@ value.CAVE_DARKNESS.2=リアルな深い闇
 
 option.ENABLE_SSAO=環境遮蔽 (SSAO)
 option.ENABLE_SSAO.comment=ブロックの角や隙間に立体的な陰影をつけます。
+option.SSGI_STRENGTH=間接反射光 (SSGI カラーバウンス)
+option.SSGI_STRENGTH.comment=日光が当たったレンガや草などの色が近くの壁や天井へふわっと照り返します。
+value.SSGI_STRENGTH.0=オフ
+value.SSGI_STRENGTH.1=控えめ
+value.SSGI_STRENGTH.2=標準 (おすすめ)
+value.SSGI_STRENGTH.3=強め
 option.VOLUMETRIC_FOG=3Dボリューメトリックフォグ
 option.VOLUMETRIC_FOG.comment=3D空間に漂う立体霧。太陽光・雲の切れ間・松明や魂のランタンの色を霧が散乱します。
 value.VOLUMETRIC_FOG.0=オフ
@@ -60,6 +66,12 @@ option.AURORA_MODE.comment=寒いバイオームの晴れた夜空に縦に揺�
 value.AURORA_MODE.0=オフ
 value.AURORA_MODE.1=寒いバイオーム限定
 value.AURORA_MODE.2=全バイオーム (鑑賞用)
+
+option.RAINBOW_MODE=虹 (ダブルレインボー)
+option.RAINBOW_MODE.comment=雨上がりの晴れた空に太陽の反対側へ二重の虹が出現します。「常時表示」にすると昼間いつでも鑑賞できます。
+value.RAINBOW_MODE.0=オフ
+value.RAINBOW_MODE.1=雨上がり低確率 (標準)
+value.RAINBOW_MODE.2=常時表示 (鑑賞用)
 
 option.ENABLE_LENS_DROPS=カメラレンズ水滴
 option.ENABLE_LENS_DROPS.comment=雨の屋外に出ると画面の端っこに水滴が付着し、屋根の下で乾きます。
@@ -113,3 +125,8 @@ option.ENABLE_POM=パララックス立体視差 (POM)
 option.ENABLE_POM.comment=高さマップ入りのリソースパックで、ブロックの凹凸を本当に立体的に飛び出させます。
 option.ENABLE_BLOCKLIGHT_PBR=通常光源のノーマルマップ＆金属反射
 option.ENABLE_BLOCKLIGHT_PBR.comment=松明・フロッグライト・手持ち光源など通常の光源にもノーマルマップの凹凸陰影とPBRスペキュラ反射を適用します。
+option.CRYSTAL_SPARKLE=雪・氷・砂の結晶キラキラ (ダイヤモンドダスト)
+option.CRYSTAL_SPARKLE.comment=雪や氷・砂の表面に、光を受けると細かくチカッと瞬く結晶スパークルを追加します。
+value.CRYSTAL_SPARKLE.0=オフ
+value.CRYSTAL_SPARKLE.1=控えめ (標準)
+value.CRYSTAL_SPARKLE.2=キラキラ (強め)

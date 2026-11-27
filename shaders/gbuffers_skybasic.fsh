@@ -11,6 +11,7 @@ uniform float rainStrength;
 uniform float thunderStrength;
 uniform vec4 lightningBoltPosition;
 uniform float frameTimeCounter;
+uniform int worldDay;
 
 in vec4 starData;
 
@@ -117,6 +118,43 @@ void main() {
         }
         float band = exp(-pow(abs(worldDir.x * 0.65 + worldDir.z * 0.75 - worldDir.y * 0.3), 1.6) * 7.5);
         finalSky += vec3(0.05, 0.07, 0.13) * band * starTwilight * smoothstep(0.05, 0.35, worldDir.y) * (1.0 - rainStrength);
+
+        // 低確率で夜空を走る流れ星（晴れた夜のみ・14秒周期のうち約45%の確率で0.78秒間だけ繊細に出現）
+        if (starTwilight > 0.15 && rainStrength < 0.25 && worldDir.y > 0.08) {
+            const float SLOT_DUR = 14.0;
+            float slot = floor(frameTimeCounter / SLOT_DUR);
+            float slotFrac = fract(frameTimeCounter / SLOT_DUR);
+            float chance = hash31(vec3(slot, 17.3, float(worldDay) * 0.37 + 3.1));
+            float localT = (slotFrac - 0.12) * (SLOT_DUR / 0.78);
+            if (chance > 0.55 && localT > 0.0 && localT < 1.0) {
+                float az  = hash31(vec3(slot, 41.7, 9.1)) * 6.2831853;
+                float el  = 0.32 + hash31(vec3(slot, 83.2, 5.7)) * 0.44;
+                float dirA = (hash31(vec3(slot, 19.4, 27.3)) - 0.5) * 1.4;
+                vec3 mStart = normalize(vec3(cos(az) * cos(el), sin(el), sin(az) * cos(el)));
+                vec3 mRight = normalize(cross(mStart, vec3(0.0, 1.0, 0.0)));
+                vec3 mDown  = normalize(cross(mRight, mStart));
+                vec3 mVel   = normalize(mRight * sin(dirA) + mDown * cos(dirA));
+
+                float arcLen = 0.28;
+                vec3 headDir = normalize(mStart + mVel * (localT * arcLen));
+                vec3 rel = worldDir - headDir;
+                float along = dot(rel, mVel);
+                float perp = length(rel - mVel * along);
+                float tailLen = 0.085;
+                if (along <= 0.0022 && along > -tailLen && perp < 0.0055) {
+                    float life = sin(localT * 3.14159265);
+                    life = pow(max(life, 0.0), 1.45);
+                    float tailLin = smoothstep(-tailLen, 0.0, along);
+                    float tailFade = tailLin * tailLin * tailLin;
+                    float widthScale = mix(2.4, 1.0, tailLin);
+                    float core = exp(-perp * 2200.0 * widthScale) * smoothstep(0.0022, -0.0008, along);
+                    float softHalo = exp(-perp * 750.0 * widthScale) * 0.09 * tailFade;
+                    float headGlint = exp(-dot(rel, rel) * 320000.0) * 0.75;
+                    vec3 mCol = mix(vec3(0.65, 0.85, 1.0), vec3(1.0, 0.97, 0.91), tailLin);
+                    finalSky += mCol * ((core + softHalo) * tailFade + headGlint) * life * starTwilight * 1.35;
+                }
+            }
+        }
     }
 
     color = vec4(clamp(finalSky, 0.0, 1.0), 1.0);
