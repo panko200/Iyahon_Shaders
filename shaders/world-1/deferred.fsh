@@ -25,6 +25,7 @@ uniform sampler2D shadowtex0;
 uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
 uniform sampler3D voxelLightBTex;
+uniform sampler2D aoOutTex;
 
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
@@ -734,48 +735,42 @@ vec3 getColoredSoftShadow(vec3 playerPos, vec3 worldNormal, float NdotL, bool is
     return mix(vec3(1.0), litSum, distFade);
 }
 
-float computeSSAO(vec3 viewPos, vec3 viewNormal, float ign) {
-    #ifndef ENABLE_SSAO
+float computeContactShadow(vec3 viewPos, vec3 viewNormal, vec3 viewLightDir, float geomDist, float ign) {
+    #ifndef ENABLE_CONTACT_SHADOWS
         return 1.0;
     #else
-        float dist = -viewPos.z;
-        if (dist < 0.6 || dist > 44.0) return 1.0;
+        if (geomDist > 30.0) return 1.0;
+        const int CS_STEPS = 8;
+        float rayLen = clamp(0.18 + geomDist * 0.012, 0.18, 0.55);
+        float stepLen = rayLen / float(CS_STEPS);
+        float bias = 0.016 + geomDist * 0.0022;
+        vec3 rayOrigin = viewPos + viewNormal * bias;
+        float thickness = 0.16 + geomDist * 0.010;
 
-        float radius = clamp(0.45 + dist * 0.015, 0.45, 1.05);
-        float angle = ign * 6.2831853;
-        float s = sin(angle);
-        float c = cos(angle);
-        mat2 rot = mat2(c, -s, s, c);
-
-        vec3 tangent = safeNormalize(abs(viewNormal.y) < 0.9 ? cross(viewNormal, vec3(0.0, 1.0, 0.0)) : cross(viewNormal, vec3(1.0, 0.0, 0.0)));
-        vec3 bitangent = cross(viewNormal, tangent);
-
-        float occ = 0.0;
-        for (int i = 0; i < 6; i++) {
-            vec2 d2 = rot * POISSON_8[i];
-            float zOff = 0.25 + 0.65 * fract(ign + float(i) * 0.381966);
-            vec3 sampleDir = normalize(tangent * d2.x + bitangent * d2.y + viewNormal * zOff);
-            float scale = 0.25 + 0.75 * (float(i + 1) / 6.0);
-            vec3 samplePos = viewPos + sampleDir * radius * scale;
-
+        float maxOcc = 0.0;
+        for (int i = 0; i < CS_STEPS; i++) {
+            float stepT = (float(i) + 0.35 + 0.65 * ign) / float(CS_STEPS);
+            vec3 samplePos = rayOrigin + viewLightDir * (stepT * rayLen);
             vec4 proj = gbufferProjection * vec4(samplePos, 1.0);
+            if (abs(proj.w) < 1e-5) continue;
             vec2 sampleUV = (proj.xy / proj.w) * 0.5 + 0.5;
-            if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0) continue;
+            if (sampleUV.x < 0.002 || sampleUV.x > 0.998 || sampleUV.y < 0.002 || sampleUV.y > 0.998) break;
 
-            float sampleDepth = texture(depthtex0, sampleUV).r;
-            vec4 sView4 = gbufferProjectionInverse * vec4(vec3(sampleUV, sampleDepth) * 2.0 - 1.0, 1.0);
+            float sd = texture(depthtex0, sampleUV).r;
+            if (sd >= 0.9999) continue;
+            vec4 sView4 = gbufferProjectionInverse * vec4(vec3(sampleUV, sd) * 2.0 - 1.0, 1.0);
+            if (abs(sView4.w) < 1e-5) continue;
             float actualZ = sView4.z / sView4.w;
 
             float diff = actualZ - samplePos.z;
-            float rangeCheck = 1.0 - smoothstep(0.0, radius * 2.2, abs(actualZ - viewPos.z));
-            if (diff > 0.035 && diff < radius * 1.8) {
-                occ += rangeCheck;
+            float minDiff = 0.016 + stepT * 0.025;
+            if (diff > minDiff && diff < thickness) {
+                float edge = smoothstep(minDiff, minDiff + 0.025, diff) * (1.0 - smoothstep(thickness * 0.65, thickness, diff));
+                maxOcc = max(maxOcc, edge * (1.0 - stepT * 0.25));
             }
         }
-
-        float ao = 1.0 - (occ / 6.0) * 0.65;
-        float fade = 1.0 - smoothstep(30.0, 44.0, dist);
-        return mix(1.0, clamp(ao, 0.38, 1.0), fade);
+        float distFade = 1.0 - smoothstep(18.0, 30.0, geomDist);
+        return mix(1.0, 1.0 - clamp(maxOcc, 0.0, 1.0), distFade);
     #endif
 }
 
@@ -925,10 +920,24 @@ void main() {
     } else {
         shadow = vec3(0.0);
     }
+    vec3 viewNormal = safeNormalize(mat3(gbufferModelView) * worldNormal);
+    #ifdef ENABLE_CONTACT_SHADOWS
+        if (!isHand && !isFoliage && diffuse > 0.03 && geomDist < 30.0 && max(shadow.r, max(shadow.g, shadow.b)) > 0.01) {
+            vec3 viewLightDir = safeNormalize(mat3(gbufferModelView) * lightDir);
+            float cShad = computeContactShadow(viewPos, viewNormal, viewLightDir, geomDist, ign);
+            shadow *= mix(1.0, cShad, 0.78);
+        }
+    #endif
     shadow *= smoothstep(0.05, 0.25, skyLight);
 
-    vec3 viewNormal = safeNormalize(mat3(gbufferModelView) * worldNormal);
-    float ao = ((isHand || isFoliage) ? 1.0 : computeSSAO(viewPos, viewNormal, ign)) * microAO;
+    #if AO_QUALITY > 0
+        float rawAO = texture(aoOutTex, texcoord).r;
+        if (isnan(rawAO) || isinf(rawAO)) rawAO = 1.0;
+        float gtao = mix(1.0, clamp(pow(clamp(rawAO, 0.0, 1.0), 1.25), 0.28, 1.0), 1.0 - smoothstep(38.0, 56.0, geomDist));
+    #else
+        float gtao = 1.0;
+    #endif
+    float ao = ((isHand || isFoliage) ? 1.0 : gtao) * microAO;
 
     float puddle = 0.0;
     float wetSurface = 0.0;
@@ -1008,7 +1017,7 @@ void main() {
     #endif
 
     vec3 placedBaseLight = placedLightTint * pow(blockLight, 2.0) * 2.55;
-    vec3 placedTorchLight = placedBaseLight * blockDiff;
+    vec3 placedTorchLight = placedBaseLight * blockDiff * mix(1.0, ao, 0.62);
 
     vec3 handRawLight = computeDynamicHandLight(heldItemId, heldBlockLightValue, heldItemId2, heldBlockLightValue2, geomDist, 1.0);
     vec3 handLightDir = viewDirWorld;

@@ -2,7 +2,8 @@
 // AI OneShot Shader - 設定オプション一覧 (Oキーで変更可能)
 // =====================================================
 
-#define ENABLE_SSAO
+#define AO_QUALITY 2 // [0 1 2 3]
+#define ENABLE_CONTACT_SHADOWS
 #define SSGI_STRENGTH 2 // [0 1 2 3]
 #define CAVE_DARKNESS 1 // [0 1 2]
 #define VOLUMETRIC_FOG 2 // [0 1 2 3]
@@ -31,6 +32,7 @@
 #define PBR_FORMAT 1 // [0 1 2]
 #define NORMAL_STRENGTH 1 // [0 1 2]
 #define ENABLE_POM
+#define POM_DEPTH 1 // [0 1 2]
 #define ENABLE_BLOCKLIGHT_PBR
 #define CRYSTAL_SPARKLE 1 // [0 1 2]
 
@@ -142,6 +144,16 @@ float getNormalMapScale() {
         return 1.55;
     #else
         return 1.05;
+    #endif
+}
+
+float getPomDepth() {
+    #if POM_DEPTH == 0
+        return 0.045;
+    #elif POM_DEPTH == 2
+        return 0.140;
+    #else
+        return 0.085;
     #endif
 }
 

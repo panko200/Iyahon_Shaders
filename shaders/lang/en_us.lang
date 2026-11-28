@@ -10,7 +10,12 @@ value.CAVE_DARKNESS.0=Bright (Easy View)
 value.CAVE_DARKNESS.1=Normal
 value.CAVE_DARKNESS.2=Deep Realistic Dark
 
-option.ENABLE_SSAO=Ambient Occlusion (SSAO)
+option.AO_QUALITY=Ambient Occlusion (3D AO)
+value.AO_QUALITY.0=Off
+value.AO_QUALITY.1=Fast (6 Samples)
+value.AO_QUALITY.2=Normal (8 Samples)
+value.AO_QUALITY.3=High (12 Samples)
+option.ENABLE_CONTACT_SHADOWS=Contact Shadows
 option.SSGI_STRENGTH=Indirect Color Bounce (SSGI)
 value.SSGI_STRENGTH.0=Off
 value.SSGI_STRENGTH.1=Subtle
@@ -96,6 +101,10 @@ value.NORMAL_STRENGTH.1=Normal
 value.NORMAL_STRENGTH.2=Strong
 
 option.ENABLE_POM=Parallax Occlusion Mapping (POM)
+option.POM_DEPTH=POM Depth
+value.POM_DEPTH.0=Shallow
+value.POM_DEPTH.1=Normal
+value.POM_DEPTH.2=Deep
 option.ENABLE_BLOCKLIGHT_PBR=Blocklight Normals & Specular
 option.CRYSTAL_SPARKLE=Snow/Ice/Sand Crystal Sparkle
 value.CRYSTAL_SPARKLE.0=Off

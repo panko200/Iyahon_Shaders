@@ -16,6 +16,7 @@ uniform sampler2D colortex5;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex2;
 uniform sampler3D voxelLightBTex;
+uniform sampler2D aoOutTex;
 
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
@@ -175,51 +176,6 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     return min((D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * NdotL, vec3(4.0));
 }
 
-float computeSSAO(vec3 viewPos, vec3 viewNormal, float ign) {
-    #ifndef ENABLE_SSAO
-        return 1.0;
-    #else
-        float dist = -viewPos.z;
-        if (dist < 0.6 || dist > 44.0) return 1.0;
-
-        float radius = clamp(0.45 + dist * 0.015, 0.45, 1.05);
-        float angle = ign * 6.2831853;
-        float s = sin(angle);
-        float c = cos(angle);
-        mat2 rot = mat2(c, -s, s, c);
-
-        vec3 tangent = safeNormalize(abs(viewNormal.y) < 0.9 ? cross(viewNormal, vec3(0.0, 1.0, 0.0)) : cross(viewNormal, vec3(1.0, 0.0, 0.0)));
-        vec3 bitangent = cross(viewNormal, tangent);
-
-        float occ = 0.0;
-        for (int i = 0; i < 6; i++) {
-            vec2 d2 = rot * POISSON_8[i];
-            float zOff = 0.25 + 0.65 * fract(ign + float(i) * 0.381966);
-            vec3 sampleDir = normalize(tangent * d2.x + bitangent * d2.y + viewNormal * zOff);
-            float scale = 0.25 + 0.75 * (float(i + 1) / 6.0);
-            vec3 samplePos = viewPos + sampleDir * radius * scale;
-
-            vec4 proj = gbufferProjection * vec4(samplePos, 1.0);
-            vec2 sampleUV = (proj.xy / proj.w) * 0.5 + 0.5;
-            if (sampleUV.x < 0.0 || sampleUV.x > 1.0 || sampleUV.y < 0.0 || sampleUV.y > 1.0) continue;
-
-            float sampleDepth = texture(depthtex0, sampleUV).r;
-            vec4 sView4 = gbufferProjectionInverse * vec4(vec3(sampleUV, sampleDepth) * 2.0 - 1.0, 1.0);
-            float actualZ = sView4.z / sView4.w;
-
-            float diff = actualZ - samplePos.z;
-            float rangeCheck = 1.0 - smoothstep(0.0, radius * 2.2, abs(actualZ - viewPos.z));
-            if (diff > 0.035 && diff < radius * 1.8) {
-                occ += rangeCheck;
-            }
-        }
-
-        float ao = 1.0 - (occ / 6.0) * 0.65;
-        float fade = 1.0 - smoothstep(30.0, 44.0, dist);
-        return mix(1.0, clamp(ao, 0.38, 1.0), fade);
-    #endif
-}
-
 vec3 renderEndUniverse(vec3 worldDir, float t) {
     vec3 bhRight = normalize(cross(vec3(0.0, 1.0, 0.0), BH_DIR));
     vec3 bhUp    = normalize(cross(BH_DIR, bhRight));
@@ -351,8 +307,14 @@ void main() {
     float geomDist = length(playerPos);
     vec3 viewDirWorld = safeNormalize(-playerPos);
 
-    vec3 viewNormal = safeNormalize(mat3(gbufferModelView) * worldNormal);
-    float ao = isHand ? 1.0 : computeSSAO(viewPos, viewNormal, ign) * microAO;
+    #if AO_QUALITY > 0
+        float rawAO = texture(aoOutTex, texcoord).r;
+        if (isnan(rawAO) || isinf(rawAO)) rawAO = 1.0;
+        float gtao = mix(1.0, clamp(pow(clamp(rawAO, 0.0, 1.0), 1.25), 0.28, 1.0), 1.0 - smoothstep(38.0, 56.0, geomDist));
+    #else
+        float gtao = 1.0;
+    #endif
+    float ao = (isHand ? 1.0 : gtao) * microAO;
 
     float bhDiffuse = max(dot(worldNormal, BH_DIR), 0.0);
     float rimWrap   = max(dot(worldNormal, -BH_DIR), 0.0) * 0.14;
@@ -384,7 +346,7 @@ void main() {
     #endif
 
     vec3 placedBaseLight = placedTint * pow(blockLight, 2.0) * 2.65;
-    vec3 placedTorchLight = placedBaseLight * blockDiff;
+    vec3 placedTorchLight = placedBaseLight * blockDiff * mix(1.0, ao, 0.62);
 
     vec3 handRawLight = computeDynamicHandLight(heldItemId, heldBlockLightValue, heldItemId2, heldBlockLightValue2, geomDist, 1.0);
     vec3 handLightDir = viewDirWorld;

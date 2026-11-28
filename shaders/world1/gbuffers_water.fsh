@@ -654,18 +654,38 @@ void main() {
         if (!isWaterfall && (isEyeInWater == 1 || baseNormal.y < -0.40 || dot(geomN, viewDirWorld) < -0.05)) {
             float dummyH, dummyWP;
             vec2 gUp = computeStillOceanGrad(worldPos.xz, frameTimeCounter, rainStrength, thunderStrength, viewDist, waterFootprint, dummyH, dummyWP);
-            vec3 nUp = normalize(vec3(-gUp.x, 1.0, -gUp.y));
+            vec3 nUp = normalize(vec3(-gUp.x * 0.42, 1.0, -gUp.y * 0.42));
+            vec3 nUnder = -nUp;
 
-            float viewUp = clamp(dot(vec3(0.0, -1.0, 0.0), viewDirWorld), 0.0, 1.0);
-            float tir = 1.0 - smoothstep(0.36, 0.68, viewUp);
+            // 物理的なスネルの窓の臨界角 (水中 n=1.333 -> 空気 n=1.0: θc = 48.6°, cos(θc) ≈ 0.6614)
+            float cosTheta = clamp(dot(nUnder, viewDirWorld), 0.0, 1.0);
+            float tir = 1.0 - smoothstep(0.54, 0.72, cosTheta);
+            float winT = clamp((cosTheta - 0.54) / 0.46, 0.0, 1.0);
+            float uwFresnel = clamp(0.03 + 0.97 * pow(1.0 - winT, 3.4), 0.03, 1.0);
+            float reflMix = max(tir, uwFresnel);
 
-            vec2 refrUV = clamp(screenUV + nUp.xz * 0.028, 0.002, 0.998);
+            // スネルの窓の内側：波でゆらめく空・太陽・星を透過屈折
+            vec2 refrUV = clamp(screenUV + nUp.xz * 0.022, 0.002, 0.998);
             vec3 skyThrough = texture(colortex4, refrUV).rgb;
-            vec3 uwInternalRefl = vec3(0.012, 0.14, 0.22) * (0.25 + 0.75 * dayFactor) * skyLight + torchLight * 0.25 + boltFlash * 0.3;
-            float sparkle = pow(max(dot(nUp, lightDir), 0.0), 64.0) * 0.55 * skyLight * cloudShad;
+            if (any(isnan(skyThrough)) || any(isinf(skyThrough))) skyThrough = vec3(0.0);
+            skyThrough *= vec3(0.84, 0.98, 1.04);
 
-            vec3 finalUnder = mix(skyThrough * vec3(0.86, 0.98, 1.02), uwInternalRefl, tir * 0.78) + directCol * sparkle * 0.30;
-            color = vec4(finalUnder, 0.94);
+            // スネルの窓の外側：本物のSSR全反射をターコイズ水中霧と柔らかく融合させる！
+            vec3 viewNUnder = safeNormalize(mat3(gbufferModelView) * nUnder);
+            vec3 viewGeomUnder = safeNormalize(mat3(gbufferModelView) * (-geomN));
+            vec4 uwSSR = traceWaterSSR(viewPosOut, viewNUnder, viewGeomUnder, playerPosOut.y, viewDist, false);
+            vec3 uwWaterMist = vec3(0.055, 0.25, 0.36) * (0.28 + 0.72 * dayFactor) * max(skyLight, 0.22)
+                             + torchLight * 0.38 + boltFlash * 0.30;
+            vec3 uwReflSample = mix(uwWaterMist * 0.92, uwSSR.rgb * vec3(0.58, 0.94, 1.04) + uwWaterMist * 0.42, uwSSR.a * 0.62);
+            vec3 uwInternalRefl = mix(uwReflSample, uwWaterMist * 1.25, 0.28);
+
+            // 臨界角の縁に揺らめく銀色＆ほのかなプリズム光彩
+            float rimBand = smoothstep(0.54, 0.66, cosTheta) * (1.0 - smoothstep(0.66, 0.76, cosTheta));
+            vec3 rimCol = mix(vec3(0.35, 0.85, 1.0), vec3(0.95, 0.98, 1.05), 0.5) * rimBand * (0.14 + 0.22 * dayFactor) * max(skyLight, 0.25);
+            float sparkle = pow(max(dot(nUp, lightDir), 0.0), 56.0) * 0.55 * skyLight * cloudShad;
+
+            vec3 finalUnder = mix(skyThrough, uwInternalRefl, reflMix) + rimCol + directCol * sparkle * 0.30;
+            color = vec4(finalUnder, clamp(mix(0.84, 0.96, reflMix), 0.84, 0.96));
             glassMetaOut = vec4(0.0);
             return;
         }

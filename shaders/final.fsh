@@ -285,11 +285,28 @@ void main() {
         }
     #endif
 
-    vec3 cM  = texture(colortex0, texcoord).rgb;
-    vec3 cNW = texture(colortex0, texcoord + vec2(-invRes.x, -invRes.y)).rgb;
-    vec3 cNE = texture(colortex0, texcoord + vec2( invRes.x, -invRes.y)).rgb;
-    vec3 cSW = texture(colortex0, texcoord + vec2(-invRes.x,  invRes.y)).rgb;
-    vec3 cSE = texture(colortex0, texcoord + vec2( invRes.x,  invRes.y)).rgb;
+    if (isEyeInWater == 1) {
+        float d0w = texture(depthtex0, texcoord).r;
+        float d2w = texture(depthtex2, texcoord).r;
+        if (d0w >= d2w - 0.0001) {
+            float tw = frameTimeCounter * 2.1;
+            vec2 uwWave = vec2(
+                sin(texcoord.y * 18.0 + tw) * 0.65 + cos(texcoord.x * 13.0 - tw * 0.85) * 0.35,
+                cos(texcoord.x * 16.0 - tw * 0.9) * 0.65 + sin(texcoord.y * 12.0 + tw * 1.1) * 0.35
+            ) * 0.0014;
+            vec2 candUV = clamp(texcoord + uwWave, 0.002, 0.998);
+            if (texture(depthtex0, candUV).r >= texture(depthtex2, candUV).r - 0.0001) {
+                sampleUV = candUV;
+            }
+        }
+    }
+
+    vec2 baseUV = (isEyeInWater == 1) ? sampleUV : texcoord;
+    vec3 cM  = texture(colortex0, baseUV).rgb;
+    vec3 cNW = texture(colortex0, baseUV + vec2(-invRes.x, -invRes.y)).rgb;
+    vec3 cNE = texture(colortex0, baseUV + vec2( invRes.x, -invRes.y)).rgb;
+    vec3 cSW = texture(colortex0, baseUV + vec2(-invRes.x,  invRes.y)).rgb;
+    vec3 cSE = texture(colortex0, baseUV + vec2( invRes.x,  invRes.y)).rgb;
 
     vec3 lumaW = vec3(0.299, 0.587, 0.114);
     float lM  = dot(cM, lumaW);
@@ -308,13 +325,13 @@ void main() {
         float dirLen = length(dir);
         if (dirLen > 0.001) {
             dir = clamp(dir / dirLen, -1.0, 1.0) * invRes * 0.85;
-            vec3 cA = texture(colortex0, texcoord + dir).rgb;
-            vec3 cB = texture(colortex0, texcoord - dir).rgb;
+            vec3 cA = texture(colortex0, baseUV + dir).rgb;
+            vec3 cB = texture(colortex0, baseUV - dir).rgb;
             col = mix(cM, (cA + cB) * 0.5, 0.42);
         }
     }
 
-    col = applyDepthOfField(texcoord, col, focusDist, ign);
+    col = applyDepthOfField(baseUV, col, focusDist, ign);
 
     if (lensDropMask > 0.02) {
         float nZ = sqrt(max(1.0 - dot(lensDropNorm, lensDropNorm), 0.05));
