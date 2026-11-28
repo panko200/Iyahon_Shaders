@@ -6,6 +6,8 @@ uniform sampler2D normals;
 uniform sampler2D specular;
 uniform float alphaTestRef;
 uniform vec4 entityColor;
+uniform int entityId;
+uniform float frameTimeCounter;
 
 in vec2 texcoord;
 in vec2 lmcoord;
@@ -72,6 +74,30 @@ void main() {
             pbrEmissive = clamp(specTex.b, 0.0, 1.0);
         #endif
     #endif
+
+    float mobGlow = 0.0;
+    if (entityId == 10100) {
+        float cyanMask = smoothstep(0.16, 0.52, max(color.g, color.b) - color.r * 0.45);
+        mobGlow = cyanMask * (0.78 + 0.22 * sin(frameTimeCounter * 2.6)) * 0.95;
+    } else if (entityId == 10101) {
+        mobGlow = smoothstep(0.28, 0.72, color.r * 0.7 + color.g * 0.45);
+    } else if (entityId == 10102) {
+        mobGlow = smoothstep(0.25, 0.70, max(color.r, max(color.g, color.b))) * 0.68;
+    } else if (entityId == 10103) {
+        if (lmcoord.x > 0.94 && lmcoord.y > 0.94) {
+            mobGlow = 0.95;
+        } else {
+            float mMax = max(color.r, max(color.g, color.b));
+            float mMin = min(color.r, min(color.g, color.b));
+            float mSat = (mMax > 0.001) ? ((mMax - mMin) / mMax) : 0.0;
+            if (mSat > 0.42 && mMax > 0.38) mobGlow = 0.52;
+        }
+    } else if (entityId == 10104) {
+        mobGlow = 0.38;
+    } else if (entityId == 10105) {
+        mobGlow = 0.95;
+    }
+    pbrEmissive = max(pbrEmissive, mobGlow);
 
     normalOut = vec4(finalNormal * 0.5 + 0.5, 1.0);
     dataOut = vec4(clamp(lmcoord, 0.0, 1.0), 0.5, 1.0);

@@ -1,6 +1,11 @@
+profile.LOW=Low (High FPS)
+profile.MEDIUM=Medium (Balanced)
+profile.HIGH=High (Recommended)
+profile.ULTRA=Ultra (Maximum Quality)
+
 screen.LIGHTING=Lighting & Shadows
 screen.SKY_WEATHER=Sky, Clouds & Weather
-screen.WATER_CAMERA=Water & Camera (DoF)
+screen.WATER_CAMERA=Water, Lava & Camera (DoF)
 screen.PBR_RP=Resource Pack PBR (Normals)
 
 option.shadowMapResolution=Shadow Resolution
@@ -66,6 +71,10 @@ option.ENABLE_GLASS_DROPS=Window Glass Raindrops
 option.ENABLE_PUDDLES=Rain Puddles & Ripples
 
 option.ENABLE_WATER_SSR=Water Reflections (SSR)
+option.ENABLE_PROCEDURAL_LAVA=Procedural Lava Shader
+option.ENABLE_PROCEDURAL_LAVA.comment=Adds gentle convective glow, blackbody grading, and surface ripples to lava. Turn off for original vanilla/resource pack lava.
+option.ENABLE_LAVA_HEAT_HAZE=Lava Heat Shimmer (Haze)
+option.ENABLE_LAVA_HEAT_HAZE.comment=Adds subtle rising thermal shimmer directly above lava. Turn off to disable heat distortion completely.
 option.DOF_STRENGTH=Depth of Field (DoF)
 value.DOF_STRENGTH.0=Off
 value.DOF_STRENGTH.1=Subtle
@@ -110,3 +119,7 @@ option.CRYSTAL_SPARKLE=Snow/Ice/Sand Crystal Sparkle
 value.CRYSTAL_SPARKLE.0=Off
 value.CRYSTAL_SPARKLE.1=Subtle (Normal)
 value.CRYSTAL_SPARKLE.2=Sparkly (Strong)
+option.ENABLE_GLOWING_SCULK=Glowing Sculk Veins
+option.ENABLE_GLOWING_SCULK.comment=Adds a subtle pulsing cyan glow to sculk patterns in dark caves and the Deep Dark.
+option.ENABLE_GLOWING_ORES=Subtle Ore Crystal Glow
+option.ENABLE_GLOWING_ORES.comment=Adds a faint emissive glow to ore crystals in dark caves and the Nether.

@@ -896,6 +896,7 @@ void main() {
     bool isFoliage = (matFlag > 0.65 && matFlag < 0.88);
     bool isSparkle = (abs(matFlag - 0.60) < 0.04);
     bool isEmissive = (matFlag >= 0.88);
+    bool isLava = (abs(matFlag - 0.94) < 0.025);
 
     vec3 ndcPos = vec3(texcoord, depth) * 2.0 - 1.0;
     vec4 viewPos4 = gbufferProjectionInverse * vec4(ndcPos, 1.0);
@@ -1156,7 +1157,14 @@ void main() {
         }
     #endif
 
-    if (isEmissive) {
+    if (isLava) {
+        vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.10));
+        #ifdef ENABLE_PROCEDURAL_LAVA
+            finalColor = finalColor * 0.14 + emitAlbedo * mix(0.40, 2.65, pbrEmissive * pbrEmissive);
+        #else
+            finalColor = finalColor * 0.28 + emitAlbedo * 2.15;
+        #endif
+    } else if (isEmissive) {
         vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.12));
         finalColor = finalColor * 0.28 + emitAlbedo * 2.15;
     } else if (pbrEmissive > 0.005) {

@@ -28,6 +28,7 @@ out vec3 playerPosOut;
 out vec3 worldPosOut;
 out vec4 spriteBounds;
 out float matFlag;
+flat out int blockGroup;
 
 vec3 safeNormalize(vec3 v) {
     float len = length(v);
@@ -49,6 +50,7 @@ void main() {
 
     float id = mc_Entity.x;
     matFlag = 0.5;
+    blockGroup = 0;
 
     #ifdef ENABLE_VOXEL_LIGHT
         bool isTerrainMesh = (dot(at_midBlock.xyz, at_midBlock.xyz) > 0.5);
@@ -94,6 +96,20 @@ void main() {
         matFlag = 0.60;
     } else if (abs(id - 10004.0) < 0.5) {
         matFlag = 0.36;
+    } else if (abs(id - 10020.0) < 0.5) {
+        blockGroup = 1;
+        matFlag = 0.94;
+        #ifdef ENABLE_PROCEDURAL_LAVA
+            if (gl_Normal.y > 0.5) {
+                float lWave = sin(frameTimeCounter * 1.45 + worldPos.x * 1.9 + worldPos.z * 1.6) * 0.018
+                            + cos(frameTimeCounter * 1.15 - worldPos.x * 1.4 + worldPos.z * 2.1) * 0.012;
+                playerPos.y += lWave;
+            }
+        #endif
+    } else if (abs(id - 10021.0) < 0.5) {
+        blockGroup = 2;
+    } else if (abs(id - 10022.0) < 0.5 || abs(id - 10023.0) < 0.5) {
+        blockGroup = 3;
     }
 
     gl_Position = gl_ProjectionMatrix * (gbufferModelView * playerPos);

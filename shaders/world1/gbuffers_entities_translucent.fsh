@@ -25,6 +25,7 @@ uniform int heldItemId;
 uniform int heldItemId2;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
+uniform int entityId;
 
 in vec2 texcoord;
 in vec2 lmcoord;
@@ -218,6 +219,30 @@ void main() {
             finalColor += F0 * (ambientLight * 1.4 + torchLight * 0.55) * (0.35 + 0.65 * smoothness);
         }
     }
+
+    float mobGlow = 0.0;
+    if (entityId == 10100) {
+        float cyanMask = smoothstep(0.16, 0.52, max(texCol.g, texCol.b) - texCol.r * 0.45);
+        mobGlow = cyanMask * (0.78 + 0.22 * sin(frameTimeCounter * 2.6)) * 0.95;
+    } else if (entityId == 10101) {
+        mobGlow = smoothstep(0.28, 0.72, texCol.r * 0.7 + texCol.g * 0.45);
+    } else if (entityId == 10102) {
+        mobGlow = smoothstep(0.25, 0.70, max(texCol.r, max(texCol.g, texCol.b))) * 0.68;
+    } else if (entityId == 10103) {
+        if (lmcoord.x > 0.94 && lmcoord.y > 0.94) {
+            mobGlow = 0.95;
+        } else {
+            float mMax = max(texCol.r, max(texCol.g, texCol.b));
+            float mMin = min(texCol.r, min(texCol.g, texCol.b));
+            float mSat = (mMax > 0.001) ? ((mMax - mMin) / mMax) : 0.0;
+            if (mSat > 0.42 && mMax > 0.38) mobGlow = 0.52;
+        }
+    } else if (entityId == 10104) {
+        mobGlow = 0.38;
+    } else if (entityId == 10105) {
+        mobGlow = 0.95;
+    }
+    pbrEmissive = max(pbrEmissive, mobGlow);
 
     if (pbrEmissive > 0.005) {
         finalColor += albedo * pbrEmissive * 3.6;

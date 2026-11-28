@@ -1,6 +1,11 @@
+profile.LOW=軽量 (LOW・高FPS)
+profile.MEDIUM=標準 (MEDIUM・バランス)
+profile.HIGH=高品質 (HIGH・おすすめ)
+profile.ULTRA=最高品質 (ULTRA・重厚)
+
 screen.LIGHTING=光・影・光源の設定
 screen.SKY_WEATHER=空・雲・天候・オーロラ
-screen.WATER_CAMERA=水・カメラ・被写界深度
+screen.WATER_CAMERA=水・溶岩・カメラ・被写界深度
 screen.PBR_RP=リソースパック・PBR (ノーマルマップ)
 
 option.shadowMapResolution=影の解像度
@@ -88,6 +93,10 @@ option.ENABLE_PUDDLES.comment=雨天時に地面に水たまりができ、景�
 
 option.ENABLE_WATER_SSR=水面のリアル反射 (SSR)
 option.ENABLE_WATER_SSR.comment=山・木・溶岩・雲・オーロラを波打つ水面にリアルタイム映り込みさせます。
+option.ENABLE_PROCEDURAL_LAVA=プロシージャル溶岩シェーダー
+option.ENABLE_PROCEDURAL_LAVA.comment=溶岩に穏やかな熱対流・黒体発光・表面波打ちを加えます。オフにすると元のバニラ／リソースパック溶岩に戻ります。
+option.ENABLE_LAVA_HEAT_HAZE=溶岩の熱揺らぎ (陽炎・ラスター)
+option.ENABLE_LAVA_HEAT_HAZE.comment=溶岩のすぐ上の空気だけが繊細にゆらめきます。オフにすると完全に停止します。
 option.DOF_STRENGTH=被写界深度 (DoF)
 option.DOF_STRENGTH.comment=手前7m以内を見ると奥がボケ、遠くを見ると奥全体がくっきり(手前のみボケ)になります。
 value.DOF_STRENGTH.0=オフ
@@ -141,3 +150,7 @@ option.CRYSTAL_SPARKLE.comment=雪や氷・砂の表面に、光を受けると�
 value.CRYSTAL_SPARKLE.0=オフ
 value.CRYSTAL_SPARKLE.1=控えめ (標準)
 value.CRYSTAL_SPARKLE.2=キラキラ (強め)
+option.ENABLE_GLOWING_SCULK=スカルクの神秘的な発光
+option.ENABLE_GLOWING_SCULK.comment=ディープダークなどの暗闇で、スカルクのシアン色の模様がほのかに脈動して輝きます。
+option.ENABLE_GLOWING_ORES=鉱石の控えめ発光
+option.ENABLE_GLOWING_ORES.comment=暗闇の洞窟やネザーで、鉱石の結晶部分だけが控えめにほんのり発光します。

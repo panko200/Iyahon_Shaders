@@ -298,6 +298,7 @@ void main() {
 
     bool isHand = (depth < depthNoHand - 0.0001);
     bool isEmissive = (matFlag >= 0.88);
+    bool isLava = (abs(matFlag - 0.94) < 0.025);
 
     vec3 ndcPos = vec3(texcoord, depth) * 2.0 - 1.0;
     vec4 viewPos4 = gbufferProjectionInverse * vec4(ndcPos, 1.0);
@@ -395,7 +396,14 @@ void main() {
         finalColor += (vec3(0.14, 0.08, 0.26) + torchLight * 0.25) * Fenv * envW * ao;
     }
 
-    if (isEmissive) {
+    if (isLava) {
+        vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.10));
+        #ifdef ENABLE_PROCEDURAL_LAVA
+            finalColor = finalColor * 0.14 + emitAlbedo * mix(0.40, 2.65, pbrEmissive * pbrEmissive);
+        #else
+            finalColor = finalColor * 0.28 + emitAlbedo * 2.25;
+        #endif
+    } else if (isEmissive) {
         vec3 emitAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.12));
         finalColor = finalColor * 0.28 + emitAlbedo * 2.25;
     } else if (pbrEmissive > 0.005) {

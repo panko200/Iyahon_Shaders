@@ -74,8 +74,21 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
     #if SSGI_STRENGTH == 0
         return vec3(0.0);
     #else
+        vec3 dPx = dFdx(playerPos);
+        vec3 dPy = dFdy(playerPos);
         float dist = length(playerPos);
         if (dist < 0.35 || dist > 64.0) return vec3(0.0);
+
+        vec3 ssgiN = worldNormal;
+        vec3 rawGeomN = cross(dPx, dPy);
+        float gLen = length(rawGeomN);
+        if (gLen > 1e-6 && max(length(dPx), length(dPy)) < 0.12 + dist * 0.03) {
+            vec3 geomN = rawGeomN / gLen;
+            if (dot(geomN, -playerPos) < 0.0) geomN = -geomN;
+            if (dot(geomN, worldNormal) > 0.2) {
+                ssgiN = safeNormalize(mix(geomN, worldNormal, 0.25));
+            }
+        }
 
         float ssgiStrength = 0.52;
         #if SSGI_STRENGTH == 1
@@ -112,20 +125,21 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
             if (dLen < 0.15 || dLen > 14.0) continue;
 
             vec3 dir = diff / dLen;
-            float recvCos = max(dot(worldNormal, dir), 0.0);
-            if (recvCos < 0.02) continue;
+            float nd = dot(ssgiN, dir);
+            if (nd < -0.25) continue;
+            float recvCos = clamp(nd * 0.72 + 0.28, 0.0, 1.0);
 
             vec3 sNorm = safeNormalize(texture(colortex1, sUV).rgb * 2.0 - 1.0);
             float emitCos = clamp(dot(sNorm, -dir) * 0.70 + 0.35, 0.05, 1.0);
 
-            float mip = clamp(3.4 + fi * 2.4, 3.4, 5.8);
+            float mip = clamp(log2(max(r * viewHeight * 0.65, 1.0)), 4.2, 6.8);
             vec3 sRad = textureLod(colortex4, sUV, mip).rgb;
             if (any(isnan(sRad)) || any(isinf(sRad))) continue;
-            sRad = clamp(sRad, vec3(0.0), vec3(6.0));
+            sRad = clamp(sRad, vec3(0.0), vec3(4.5));
             float sLuma = max(dot(sRad, vec3(0.2126, 0.7152, 0.0722)), 0.0);
-            sRad = max(mix(vec3(sLuma), sRad, 1.25), vec3(0.0)) / (1.0 + sLuma * 0.95);
+            sRad = max(mix(vec3(sLuma), sRad, 1.15), vec3(0.0)) / (1.0 + sLuma * 1.45);
 
-            float nearRamp = smoothstep(0.15, 0.75, dLen);
+            float nearRamp = smoothstep(0.35, 1.25, dLen);
             float falloff = nearRamp * (1.0 - smoothstep(2.0, 14.0, dLen)) / (1.0 + dLen * dLen * 0.06);
             float w = recvCos * emitCos * falloff;
             giSum += sRad * w;
@@ -133,10 +147,10 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
         }
 
         if (wSum < 0.001) return vec3(0.0);
-        vec3 indirect = giSum / max(wSum, 0.45);
+        vec3 indirect = giSum / max(wSum, 1.15);
         float baseLuma = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
         vec3 surfHue = mix(vec3(1.0), clamp(baseCol / max(baseLuma, 0.015), vec3(0.35), vec3(1.60)), 0.55);
-        vec3 giOut = indirect * surfHue * 0.44 * ssgiStrength * distFade;
+        vec3 giOut = indirect * surfHue * 0.52 * ssgiStrength * distFade;
         if (any(isnan(giOut)) || any(isinf(giOut))) return vec3(0.0);
         return max(giOut, vec3(0.0));
     #endif
@@ -161,7 +175,7 @@ void main() {
     float ign = getIGN(gl_FragCoord.xy);
 
     #if SSGI_STRENGTH > 0
-        if (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && meta5.b < 0.88 && texture(colortex2, texcoord).b < 0.88) {
+        if (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && texture(colortex2, texcoord).b < 0.88) {
             vec3 ssgiWorldN = safeNormalize(texture(colortex1, texcoord).rgb * 2.0 - 1.0);
             col += computeSSGI(texcoord, playerPos, ssgiWorldN, col, ign);
         }

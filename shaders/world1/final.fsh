@@ -4,6 +4,7 @@
 const bool colortex0MipmapEnabled = true;
 
 uniform sampler2D colortex0;
+uniform sampler2D colortex2;
 uniform sampler2D colortex3;
 uniform sampler2D colortex5;
 uniform sampler2D depthtex0;
@@ -13,6 +14,7 @@ uniform sampler2D dofFocusTex;
 
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferModelView;
+uniform float frameTimeCounter;
 uniform float viewWidth;
 uniform float viewHeight;
 uniform float near;
@@ -163,6 +165,52 @@ vec3 computeBlackHoleLensFlare(vec2 uv) {
     #endif
 }
 
+float computeLavaHeatMask(vec2 uv, float centerDist) {
+    if (abs(texture(colortex2, uv).b - 0.94) < 0.025) return 0.0;
+    float heat = 0.0;
+    float offs[4] = float[4](0.010, 0.028, 0.052, 0.082);
+    for (int i = 0; i < 4; i++) {
+        vec2 sUV = vec2(uv.x, max(uv.y - offs[i], 0.002));
+        float flag = texture(colortex2, sUV).b;
+        if (abs(flag - 0.94) < 0.025) {
+            float ld = texture(depthtex0, sUV).r;
+            float lavaDist = linearizeDepth(clamp(ld, 0.001, 0.9999));
+            if (centerDist >= lavaDist - 1.2) {
+                float maxHeightUV = clamp(1.55 / max(lavaDist, 2.5), 0.009, 0.090);
+                if (offs[i] < maxHeightUV) {
+                    float hFade = 1.0 - smoothstep(0.0, maxHeightUV, offs[i]);
+                    float distScale = clamp(4.5 / max(lavaDist, 4.5), 0.0, 1.0) * (1.0 - smoothstep(18.0, 38.0, lavaDist));
+                    heat = max(heat, hFade * distScale);
+                }
+            }
+        }
+    }
+    return heat;
+}
+
+vec2 applyLavaHeatUV(vec2 uv, float centerDist, float extraFarHaze) {
+    #ifndef ENABLE_LAVA_HEAT_HAZE
+        return uv;
+    #else
+        if (abs(texture(colortex2, uv).b - 0.94) < 0.025) return uv;
+        float lavaHeat = computeLavaHeatMask(uv, centerDist);
+        float amp = max(lavaHeat * 0.00052, extraFarHaze);
+        if (amp < 0.00003) return uv;
+        float t = frameTimeCounter;
+        float wx = sin(uv.y * 84.0 - t * 6.5 + sin(uv.x * 36.0 + t * 2.4) * 1.2) * 0.65
+                 + cos(uv.y * 145.0 - t * 9.8 - uv.x * 50.0) * 0.35;
+        float wy = cos(uv.x * 68.0 + uv.y * 58.0 - t * 5.6) * 0.22;
+        vec2 candUV = clamp(uv + vec2(wx, wy) * amp, 0.002, 0.998);
+        float cd0 = texture(depthtex0, candUV).r;
+        float cd2 = texture(depthtex2, candUV).r;
+        if (cd0 < cd2 - 0.0001) return uv;
+        if (abs(texture(colortex2, candUV).b - 0.94) < 0.025) return uv;
+        float cDist = linearizeDepth(clamp(cd0, 0.001, 0.9999));
+        if (cDist < centerDist - 2.0) return uv;
+        return candUV;
+    #endif
+}
+
 void main() {
     vec2 invRes = 1.0 / vec2(viewWidth, viewHeight);
     float ign = getIGN(gl_FragCoord.xy);
@@ -176,11 +224,19 @@ void main() {
         }
     #endif
 
-    vec3 cM  = texture(colortex0, texcoord).rgb;
-    vec3 cNW = texture(colortex0, texcoord + vec2(-invRes.x, -invRes.y)).rgb;
-    vec3 cNE = texture(colortex0, texcoord + vec2( invRes.x, -invRes.y)).rgb;
-    vec3 cSW = texture(colortex0, texcoord + vec2(-invRes.x,  invRes.y)).rgb;
-    vec3 cSE = texture(colortex0, texcoord + vec2( invRes.x,  invRes.y)).rgb;
+    vec2 baseUV = texcoord;
+    float d0h = texture(depthtex0, texcoord).r;
+    float d2h = texture(depthtex2, texcoord).r;
+    if (d0h >= d2h - 0.0001) {
+        float pixDist = linearizeDepth(clamp(d0h, 0.001, 0.9999));
+        baseUV = applyLavaHeatUV(texcoord, pixDist, 0.0);
+    }
+
+    vec3 cM  = texture(colortex0, baseUV).rgb;
+    vec3 cNW = texture(colortex0, baseUV + vec2(-invRes.x, -invRes.y)).rgb;
+    vec3 cNE = texture(colortex0, baseUV + vec2( invRes.x, -invRes.y)).rgb;
+    vec3 cSW = texture(colortex0, baseUV + vec2(-invRes.x,  invRes.y)).rgb;
+    vec3 cSE = texture(colortex0, baseUV + vec2( invRes.x,  invRes.y)).rgb;
 
     vec3 lumaW = vec3(0.299, 0.587, 0.114);
     float lM  = dot(cM, lumaW);
@@ -199,16 +255,16 @@ void main() {
         float dirLen = length(dir);
         if (dirLen > 0.001) {
             dir = clamp(dir / dirLen, -1.0, 1.0) * invRes * 0.85;
-            vec3 cA = texture(colortex0, texcoord + dir).rgb;
-            vec3 cB = texture(colortex0, texcoord - dir).rgb;
+            vec3 cA = texture(colortex0, baseUV + dir).rgb;
+            vec3 cB = texture(colortex0, baseUV - dir).rgb;
             col = mix(cM, (cA + cB) * 0.5, 0.42);
         }
     }
 
-    col = applyDepthOfField(texcoord, col, focusDist, ign);
+    col = applyDepthOfField(baseUV, col, focusDist, ign);
 
     #ifdef ENABLE_BLOOM
-        col += texture(colortex3, texcoord).rgb * 0.24;
+        col += texture(colortex3, baseUV).rgb * 0.24;
     #endif
     col += computeBlackHoleLensFlare(texcoord);
 

@@ -5,6 +5,7 @@ uniform sampler2D gtexture;
 uniform sampler2D normals;
 uniform sampler2D specular;
 uniform float alphaTestRef;
+uniform float frameTimeCounter;
 
 in vec2 texcoord;
 in vec2 lmcoord;
@@ -16,6 +17,7 @@ in vec3 playerPosOut;
 in vec3 worldPosOut;
 in vec4 spriteBounds;
 in float matFlag;
+flat in int blockGroup;
 
 /* RENDERTARGETS: 0,1,2,5 */
 layout(location = 0) out vec4 color;
@@ -32,6 +34,23 @@ vec3 safeNormalize(vec3 v) {
 vec2 clampSpriteUV(vec2 uv, vec2 sMin, vec2 sSize) {
     vec2 pad = sSize * 0.002;
     return clamp(uv, sMin + pad, sMin + sSize - pad);
+}
+
+vec2 lavaHash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float lavaNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lavaHash22(i).x;
+    float b = lavaHash22(i + vec2(1.0, 0.0)).x;
+    float c = lavaHash22(i + vec2(0.0, 1.0)).x;
+    float d = lavaHash22(i + vec2(1.0, 1.0)).x;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 void main() {
@@ -51,7 +70,7 @@ void main() {
     vec3 pomWallWorldN = vec3(0.0);
     float pomCavity = 1.0;
     #if PBR_FORMAT > 0 && defined(ENABLE_POM)
-        if (matFlag < 0.70 && viewDist < 26.0 && spriteBounds.z > 0.0005 && spriteBounds.w > 0.0005) {
+        if (blockGroup != 1 && matFlag < 0.70 && viewDist < 26.0 && spriteBounds.z > 0.0005 && spriteBounds.w > 0.0005) {
             float h0 = textureGrad(normals, uv, dUVdx, dUVdy).a;
             float d0 = 1.0 - h0;
             vec3 viewDirW = safeNormalize(-playerPosOut);
@@ -78,8 +97,8 @@ void main() {
                     vec2 maxDelta = (alpha * dUVdx + beta * dUVdy) / scaleP;
 
                     float deltaMag = length(maxDelta / max(spriteBounds.zw, vec2(0.00001)));
-                    if (deltaMag > 0.35) {
-                        maxDelta *= (0.35 / deltaMag);
+                    if (deltaMag > 0.48) {
+                        maxDelta *= (0.48 / deltaMag);
                     }
 
                     vec2 atlasRes = vec2(textureSize(normals, 0));
@@ -233,9 +252,70 @@ void main() {
         #endif
     #endif
 
+    // 3. Lava 専用テクスチャ主体の黒体発光・穏やか熱対流シェーダー & 鉱石/スカルク発光
+    #ifdef ENABLE_PROCEDURAL_LAVA
+        if (blockGroup == 1) {
+            vec3 rawLava = texCol.rgb;
+            bool isSide = (abs(N.y) < 0.5);
+            float tLava = frameTimeCounter * 0.35;
+            vec2 flowCoord = isSide
+                ? vec2(((abs(N.x) > 0.5) ? worldPosOut.z : worldPosOut.x) * 1.10, worldPosOut.y * 0.55 + tLava * 1.10)
+                : (worldPosOut.xz * 0.65 + vec2(tLava * 0.18, tLava * 0.13));
+
+            // 元の溶岩テクスチャ自体の明暗から温度を抽出し、穏やかな対流脈動だけを重ねる
+            float texHeat = clamp((rawLava.r * 0.45 + rawLava.g * 0.85 + rawLava.b * 0.35 - 0.22) * 1.45, 0.0, 1.0);
+            float swell1 = lavaNoise2(flowCoord);
+            float swell2 = lavaNoise2(flowCoord * 2.10 + vec2(3.7, tLava * (isSide ? 0.55 : 0.10)));
+            float thermalWave = (swell1 * 0.65 + swell2 * 0.35) * 2.0 - 1.0;
+            float heat = clamp(texHeat + thermalWave * 0.16, 0.0, 1.0);
+
+            vec3 deepCrust  = vec3(0.24, 0.035, 0.012);
+            vec3 moltenRed  = vec3(0.86, 0.16, 0.018);
+            vec3 brightOrng = vec3(1.00, 0.48, 0.06);
+            vec3 hotYellow  = vec3(1.00, 0.86, 0.38);
+
+            vec3 graded = mix(deepCrust, moltenRed, smoothstep(0.05, 0.38, heat));
+            graded = mix(graded, brightOrng, smoothstep(0.32, 0.72, heat));
+            graded = mix(graded, hotYellow, smoothstep(0.68, 0.98, heat));
+
+            texCol.rgb = mix(rawLava * mix(0.62, 1.22, heat), graded, 0.42);
+            vec2 bumpW = vec2(swell1 - 0.5, swell2 - 0.5);
+            finalNormal = safeNormalize(N + (T * bumpW.x + B * bumpW.y) * 0.12);
+            smoothness = mix(0.22, 0.06, heat);
+            microAO = 1.0;
+            pbrEmissive = clamp(smoothstep(0.10, 0.96, heat), 0.18, 1.0);
+        }
+    #endif
+    #ifdef ENABLE_GLOWING_ORES
+        if (blockGroup == 2) {
+            float maxC = max(texCol.r, max(texCol.g, texCol.b));
+            float minC = min(texCol.r, min(texCol.g, texCol.b));
+            float sat = (maxC > 0.001) ? ((maxC - minC) / maxC) : 0.0;
+            // ネザーラックの地肌（暗〜中明度の赤茶色）を除外し、クォーツ結晶・レッドストーン・金は正しく抽出
+            float netherrackMask = smoothstep(0.16, 0.28, texCol.r)
+                                 * (1.0 - smoothstep(0.54, 0.66, texCol.r))
+                                 * smoothstep(1.32, 1.72, texCol.r / max(texCol.g, 0.01))
+                                 * (1.0 - smoothstep(0.08, 0.18, abs(texCol.g - texCol.b)));
+            float colorMask = smoothstep(0.22, 0.44, sat) * smoothstep(0.20, 0.56, maxC) * (1.0 - netherrackMask);
+            float metalMask = smoothstep(0.62, 0.84, maxC) * smoothstep(0.06, 0.18, sat) * 0.50;
+            float quartzMask = smoothstep(0.62, 0.82, minC) * (1.0 - smoothstep(0.18, 0.32, sat)) * 0.65;
+            float oreMask = max(colorMask, max(metalMask, quartzMask));
+            pbrEmissive = max(pbrEmissive, clamp(oreMask * 0.20, 0.0, 0.26));
+        }
+    #endif
+    #ifdef ENABLE_GLOWING_SCULK
+        if (blockGroup == 3) {
+            float cyanDiff = max(texCol.g, texCol.b) - texCol.r * 1.15;
+            float sculkMask = smoothstep(0.05, 0.22, cyanDiff) * smoothstep(0.18, 0.48, max(texCol.g, texCol.b));
+            float sculkPulse = 0.78 + 0.22 * sin(frameTimeCounter * 1.8 + worldPosOut.x * 0.6 + worldPosOut.z * 0.6);
+            pbrEmissive = max(pbrEmissive, sculkMask * 0.58 * sculkPulse);
+            smoothness = max(smoothness, sculkMask * 0.45);
+        }
+    #endif
+
     color = texCol;
     normalOut = vec4(finalNormal * 0.5 + 0.5, 1.0);
-    float outFlag = (matFlag > 0.30 && matFlag < 0.42) ? 0.5 : matFlag;
+    float outFlag = (blockGroup == 1) ? 0.94 : ((matFlag > 0.30 && matFlag < 0.42) ? 0.5 : matFlag);
     dataOut = vec4(clamp(lmcoord, 0.0, 1.0), outFlag, 1.0);
     pbrOut = vec4(smoothness, f0Raw, microAO, pbrEmissive);
 }

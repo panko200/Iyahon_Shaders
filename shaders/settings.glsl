@@ -23,6 +23,8 @@
 #define ENABLE_PUDDLES
 
 #define ENABLE_WATER_SSR
+#define ENABLE_PROCEDURAL_LAVA
+#define ENABLE_LAVA_HEAT_HAZE
 #define DOF_STRENGTH 2 // [0 1 2 3]
 #define EYE_ADAPTATION 2 // [0 1 2 3]
 #define ENABLE_LENS_FLARE
@@ -35,13 +37,15 @@
 #define POM_DEPTH 1 // [0 1 2]
 #define ENABLE_BLOCKLIGHT_PBR
 #define CRYSTAL_SPARKLE 1 // [0 1 2]
+#define ENABLE_GLOWING_SCULK
+//#define ENABLE_GLOWING_ORES
 
 bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
     emitCol = vec3(0.0);
     if (abs(id - 10010.0) < 0.5) {
         emitCol = vec3(1.00, 0.54, 0.18);
         return true;
-    } else if (abs(id - 10011.0) < 0.5) {
+    } else if (abs(id - 10011.0) < 0.5 || abs(id - 10023.0) < 0.5) {
         emitCol = vec3(0.16, 0.88, 1.00);
         return true;
     } else if (abs(id - 10012.0) < 0.5) {
@@ -50,7 +54,7 @@ bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
     } else if (abs(id - 10013.0) < 0.5 || abs(id - 10018.0) < 0.5 || abs(id - 10019.0) < 0.5) {
         emitCol = vec3(0.84, 0.32, 1.00);
         return true;
-    } else if (abs(id - 10014.0) < 0.5) {
+    } else if (abs(id - 10014.0) < 0.5 || abs(id - 10020.0) < 0.5) {
         emitCol = vec3(1.00, 0.24, 0.07);
         return true;
     } else if (abs(id - 10015.0) < 0.5) {
@@ -65,10 +69,10 @@ bool getPlacedBlockLightColor(float id, out vec3 emitCol) {
 
 uint getPlacedBlockLightBit(float id) {
     if (abs(id - 10010.0) < 0.5) return 1u;
-    if (abs(id - 10011.0) < 0.5) return 2u;
+    if (abs(id - 10011.0) < 0.5 || abs(id - 10023.0) < 0.5) return 2u;
     if (abs(id - 10012.0) < 0.5) return 4u;
     if (abs(id - 10013.0) < 0.5 || abs(id - 10018.0) < 0.5 || abs(id - 10019.0) < 0.5) return 8u;
-    if (abs(id - 10014.0) < 0.5) return 16u;
+    if (abs(id - 10014.0) < 0.5 || abs(id - 10020.0) < 0.5) return 16u;
     if (abs(id - 10015.0) < 0.5) return 32u;
     if (abs(id - 10016.0) < 0.5) return 64u;
     return 0u;
@@ -149,11 +153,11 @@ float getNormalMapScale() {
 
 float getPomDepth() {
     #if POM_DEPTH == 0
-        return 0.045;
-    #elif POM_DEPTH == 2
-        return 0.140;
-    #else
         return 0.085;
+    #elif POM_DEPTH == 2
+        return 0.215;
+    #else
+        return 0.145;
     #endif
 }
 
