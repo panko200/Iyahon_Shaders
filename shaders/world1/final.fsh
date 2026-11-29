@@ -19,6 +19,9 @@ uniform float viewWidth;
 uniform float viewHeight;
 uniform float near;
 uniform float far;
+uniform int isEyeInWater;
+uniform float blindness;
+uniform float darknessFactor;
 
 in vec2 texcoord;
 
@@ -45,6 +48,23 @@ vec3 acesToneMap(vec3 x) {
 
 float getIGN(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float frostHash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float frostNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(frostHash21(i), frostHash21(i + vec2(1.0, 0.0)), f.x),
+        mix(frostHash21(i + vec2(0.0, 1.0)), frostHash21(i + vec2(1.0, 1.0)), f.x),
+        f.y
+    );
 }
 
 float linearizeDepth(float d) {
@@ -223,13 +243,36 @@ void main() {
             eyeExposure = camState.g;
         }
     #endif
+    eyeExposure = mix(eyeExposure, 1.0, clamp(max(blindness, darknessFactor * 0.8), 0.0, 1.0));
 
     vec2 baseUV = texcoord;
     float d0h = texture(depthtex0, texcoord).r;
+    float d1h = texture(depthtex1, texcoord).r;
     float d2h = texture(depthtex2, texcoord).r;
-    if (d0h >= d2h - 0.0001) {
+    bool isHand = (d1h < d2h - 0.0001);
+    if (!isHand && isEyeInWater == 0) {
         float pixDist = linearizeDepth(clamp(d0h, 0.001, 0.9999));
         baseUV = applyLavaHeatUV(texcoord, pixDist, 0.0);
+    } else if (!isHand && isEyeInWater == 1) {
+        float tw = frameTimeCounter * 2.1;
+        vec2 uwWave = vec2(
+            sin(texcoord.y * 18.0 + tw) * 0.65 + cos(texcoord.x * 13.0 - tw * 0.85) * 0.35,
+            cos(texcoord.x * 16.0 - tw * 0.9) * 0.65 + sin(texcoord.y * 12.0 + tw * 1.1) * 0.35
+        ) * 0.0014;
+        vec2 candUV = clamp(texcoord + uwWave, 0.002, 0.998);
+        if (texture(depthtex1, candUV).r >= texture(depthtex2, candUV).r - 0.0001) {
+            baseUV = candUV;
+        }
+    } else if (!isHand && isEyeInWater == 2) {
+        float tl = frameTimeCounter * 3.8;
+        vec2 lavaWave = vec2(
+            sin(texcoord.y * 24.0 + tl) * 0.65 + cos(texcoord.x * 17.0 - tl * 0.8) * 0.35,
+            cos(texcoord.x * 20.0 - tl * 1.1) * 0.65 + sin(texcoord.y * 15.0 + tl * 0.9) * 0.35
+        ) * 0.0042;
+        vec2 candUV = clamp(texcoord + lavaWave, 0.002, 0.998);
+        if (texture(depthtex1, candUV).r >= texture(depthtex2, candUV).r - 0.0001) {
+            baseUV = candUV;
+        }
     }
 
     vec3 cM  = texture(colortex0, baseUV).rgb;
@@ -263,10 +306,25 @@ void main() {
 
     col = applyDepthOfField(baseUV, col, focusDist, ign);
 
+    if (!isHand && blindness > 0.01) {
+        float bLod = 1.5 * blindness;
+        vec2 bOff = invRes * (3.2 * blindness);
+        vec3 bCol = textureLod(colortex0, baseUV, bLod).rgb * 0.36
+                  + (textureLod(colortex0, clamp(baseUV + vec2( bOff.x,  bOff.y), 0.002, 0.998), bLod).rgb
+                   + textureLod(colortex0, clamp(baseUV + vec2(-bOff.x,  bOff.y), 0.002, 0.998), bLod).rgb
+                   + textureLod(colortex0, clamp(baseUV + vec2( bOff.x, -bOff.y), 0.002, 0.998), bLod).rgb
+                   + textureLod(colortex0, clamp(baseUV + vec2(-bOff.x, -bOff.y), 0.002, 0.998), bLod).rgb) * 0.16;
+        col = mix(col, bCol, clamp(blindness * 0.72, 0.0, 0.72));
+    }
+
     #ifdef ENABLE_BLOOM
-        col += texture(colortex3, baseUV).rgb * 0.24;
+        float handSelfEmit = smoothstep(0.95, 1.85, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+        float bloomWeight = isHand ? (0.24 * handSelfEmit) : 0.24;
+        col += texture(colortex3, baseUV).rgb * bloomWeight * (1.0 - blindness * 0.25);
     #endif
-    col += computeBlackHoleLensFlare(texcoord);
+    if (!isHand && isEyeInWater == 0 && blindness < 0.35) {
+        col += computeBlackHoleLensFlare(texcoord);
+    }
 
     col *= eyeExposure;
 
@@ -299,6 +357,26 @@ void main() {
     vec2 centered = texcoord - 0.5;
     float vig = 1.0 - dot(centered, centered) * 0.24;
     col *= clamp(vig, 0.0, 1.0);
+
+    float edgeR = length((texcoord - 0.5) * vec2(1.15, 1.0)) * 2.0;
+    if (isEyeInWater == 2) {
+        float lavaEdge = smoothstep(0.22, 1.08, edgeR);
+        float lavaPulse = 0.85 + 0.15 * sin(frameTimeCounter * 4.5 + texcoord.y * 8.0);
+        col = mix(col, vec3(1.0, 0.34, 0.05) * lavaPulse, lavaEdge * 0.58);
+    } else if (isEyeInWater == 3) {
+        float softWave = frostNoise(texcoord * vec2(4.0, 3.0) + vec2(0.0, frameTimeCounter * 0.04)) * 0.14;
+        float frostEdge = smoothstep(0.32, 1.12, edgeR + softWave);
+        float innerIce = smoothstep(0.68, 1.25, edgeR + softWave * 0.6);
+        col = mix(col, vec3(0.74, 0.88, 0.98), frostEdge * 0.52);
+        col = mix(col, vec3(0.90, 0.96, 1.00), innerIce * 0.45);
+        col *= vec3(0.93, 0.98, 1.04);
+    }
+    if (blindness > 0.001) {
+        col *= (1.0 - smoothstep(0.32, 1.02, edgeR) * blindness * 0.85);
+    }
+    if (darknessFactor > 0.001) {
+        col *= (1.0 - smoothstep(0.28, 1.05, edgeR) * darknessFactor * 0.72);
+    }
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     col += (ign - 0.5) / 255.0;

@@ -10,6 +10,7 @@ uniform sampler2D colortex4;
 uniform sampler2D colortex5;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
+uniform sampler2D depthtex2;
 uniform sampler3D voxelLightBTex;
 
 uniform mat4 gbufferProjection;
@@ -24,6 +25,8 @@ uniform float far;
 uniform float viewWidth;
 uniform float viewHeight;
 uniform int isEyeInWater;
+uniform float blindness;
+uniform float darknessFactor;
 uniform int heldItemId;
 uniform int heldItemId2;
 uniform int heldBlockLightValue;
@@ -185,9 +188,11 @@ void main() {
     vec3 col = texture(colortex0, texcoord).rgb;
     float depth = texture(depthtex0, texcoord).r;
     float depthSolid = texture(depthtex1, texcoord).r;
+    float depthNoHand = texture(depthtex2, texcoord).r;
+    bool isHand = (depthSolid < depthNoHand - 0.0001);
     vec4 meta5 = texture(colortex5, texcoord);
 
-    bool isGlassThrough = (depth < depthSolid - 0.0001 && meta5.b > 0.5 && meta5.g > 0.05);
+    bool isGlassThrough = (!isHand && depth < depthSolid - 0.0001 && meta5.b > 0.5 && meta5.g > 0.05);
     float fogDepth = isGlassThrough ? depthSolid : depth;
     float fogWeight = isGlassThrough ? clamp(meta5.g, 0.0, 1.0) : 1.0;
 
@@ -200,7 +205,7 @@ void main() {
     float ign = getIGN(gl_FragCoord.xy);
 
     #if SSGI_STRENGTH > 0
-        if (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && texture(colortex2, texcoord).b < 0.88) {
+        if (!isHand && isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && texture(colortex2, texcoord).b < 0.88) {
             vec3 ssgiWorldN = safeNormalize(texture(colortex1, texcoord).rgb * 2.0 - 1.0);
             col += computeSSGI(texcoord, viewPos, ssgiWorldN, col, ign);
         }
@@ -210,10 +215,32 @@ void main() {
     vec3 biomeFog = pow(max(fogColor, vec3(0.0)), vec3(2.2));
     vec3 netherSmokeCol = max(biomeFog * 1.15, vec3(0.045, 0.012, 0.008));
 
-    // 溶岩の中に潜った時の熱いオレンジフィルター
     if (isEyeInWater == 2) {
-        col = mix(col, vec3(1.1, 0.25, 0.03), clamp(1.0 - exp(-dist * 0.45), 0.0, 0.94));
-    } else {
+        float lavaWave = 0.88 + 0.12 * sin(frameTimeCounter * 3.2 + worldDir.y * 5.0 + worldDir.x * 3.5);
+        vec3 lavaFogCol = vec3(0.95, 0.22, 0.025) * lavaWave;
+        if (isHand) {
+            col = mix(col, vec3(0.95, 0.24, 0.03), 0.24);
+        } else {
+            float lavaFog = (depth >= 1.0) ? 0.98 : clamp(1.0 - exp(-dist * 0.78), 0.0, 0.98);
+            col = mix(col, lavaFogCol, lavaFog);
+        }
+    } else if (isEyeInWater == 3) {
+        vec3 snowFogCol = vec3(0.55, 0.70, 0.86);
+        if (isHand) {
+            col = mix(col, snowFogCol, 0.22);
+        } else {
+            float snowFog = (depth >= 1.0) ? 0.97 : clamp(1.0 - exp(-dist * 0.72), 0.0, 0.97);
+            col = mix(col, snowFogCol, snowFog);
+        }
+    } else if (isEyeInWater == 1) {
+        vec3 uwCol = vec3(0.018, 0.17, 0.28);
+        if (isHand) {
+            col = mix(col, uwCol, 0.16);
+        } else {
+            float uwFog = (depth >= 1.0) ? 0.90 : clamp(1.0 - exp(-dist * 0.05), 0.0, 0.90);
+            col = mix(col, uwCol, uwFog);
+        }
+    } else if (!isHand) {
         // 遠景のネザー距離フォグ
         float fogFactor = 1.0 - exp(-pow(dist / max(far * 0.65, 36.0), 1.65) * 1.85);
         col = mix(col, netherSmokeCol, clamp(fogFactor, 0.0, 0.96) * fogWeight);
@@ -289,6 +316,25 @@ void main() {
         #endif
     }
 
+    if (blindness > 0.001) {
+        if (isHand) {
+            col *= mix(1.0, 0.55, blindness);
+        } else {
+            float blindFog = (depth >= 1.0) ? blindness : (smoothstep(2.4, 9.5, dist) * blindness);
+            float srcLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            float brightKeep = smoothstep(0.85, 2.6, srcLuma) * (1.0 - smoothstep(8.0, 26.0, dist)) * 0.42;
+            col *= clamp(1.0 - blindFog * (1.0 - brightKeep), 0.0, 1.0);
+        }
+    }
+    if (darknessFactor > 0.001) {
+        if (isHand) {
+            col *= mix(1.0, 0.65, darknessFactor);
+        } else {
+            float darkFog = (depth >= 1.0) ? (darknessFactor * 0.96) : (smoothstep(3.5, 16.0, dist) * darknessFactor * 0.96);
+            col = mix(col, vec3(0.002, 0.003, 0.006), darkFog);
+        }
+    }
+
     if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
     col = max(col, vec3(0.0));
     color = vec4(col, 1.0);
@@ -301,7 +347,9 @@ void main() {
         soft = (soft * soft) / (4.0 * knee + 0.0001);
         float contrib = max(soft, luma - threshold) / max(luma, 0.0001);
         vec3 bright = col * clamp(contrib, 0.0, 1.0);
-        bright = min(bright, vec3(5.5));
+        float statusBloomAtten = clamp(1.0 - max(blindness * 0.45, darknessFactor * 0.65), 0.0, 1.0)
+                               * (isEyeInWater == 3 ? 0.15 : (isEyeInWater == 2 ? 0.35 : 1.0));
+        bright = min(bright * statusBloomAtten, vec3(5.5));
         bloomOut = vec4(bright, 1.0);
     #else
         bloomOut = vec4(0.0);

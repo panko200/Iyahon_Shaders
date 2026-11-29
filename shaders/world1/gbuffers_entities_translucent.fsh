@@ -36,8 +36,9 @@ in vec3 worldBitangent;
 in vec3 playerPosOut;
 in vec3 worldPosOut;
 
-/* RENDERTARGETS: 0 */
+/* RENDERTARGETS: 0,4 */
 layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 sceneCopyOut;
 
 vec3 safeNormalize(vec3 v) {
     float len = length(v);
@@ -249,4 +250,5 @@ void main() {
     }
 
     color = vec4(finalColor, texCol.a);
+    sceneCopyOut = vec4(finalColor, texCol.a);
 }

@@ -950,10 +950,10 @@ void main() {
     bool  isMetal     = (pbrF0Raw >= 229.5 / 255.0);
 
     bool isHand = (depth < depthNoHand - 0.0001);
-    bool isFoliage = (matFlag > 0.65 && matFlag < 0.88);
-    bool isSparkle = (abs(matFlag - 0.60) < 0.04);
-    bool isEmissive = (matFlag >= 0.88);
-    bool isLava = (abs(matFlag - 0.94) < 0.025);
+    bool isFoliage = (!isHand && matFlag > 0.65 && matFlag < 0.88);
+    bool isSparkle = (!isHand && abs(matFlag - 0.60) < 0.04);
+    bool isEmissive = (!isHand && matFlag >= 0.88);
+    bool isLava = (!isHand && abs(matFlag - 0.94) < 0.025);
 
     vec3 ndcPos = vec3(texcoord, depth) * 2.0 - 1.0;
     vec4 viewPos4 = gbufferProjectionInverse * vec4(ndcPos, 1.0);
