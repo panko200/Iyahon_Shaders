@@ -70,40 +70,57 @@ float valueNoise3D(vec3 p) {
     return mix(valueNoise(p.xz + off0), valueNoise(p.xz + off1), fy);
 }
 
-vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float ign) {
+vec3 computeSSGI(vec2 uv, vec3 viewPos, vec3 worldNormal, vec3 baseCol, float ign) {
     #if SSGI_STRENGTH == 0
         return vec3(0.0);
     #else
-        vec3 dPx = dFdx(playerPos);
-        vec3 dPy = dFdy(playerPos);
-        float dist = length(playerPos);
-        if (dist < 0.35 || dist > 64.0) return vec3(0.0);
+        vec3 dVx = dFdx(viewPos);
+        vec3 dVy = dFdy(viewPos);
+        float dist = length(viewPos);
+        if (dist < 0.08 || dist > 64.0) return vec3(0.0);
 
-        vec3 ssgiN = worldNormal;
-        vec3 rawGeomN = cross(dPx, dPy);
-        float gLen = length(rawGeomN);
-        if (gLen > 1e-6 && max(length(dPx), length(dPy)) < 0.12 + dist * 0.03) {
-            vec3 geomN = rawGeomN / gLen;
-            if (dot(geomN, -playerPos) < 0.0) geomN = -geomN;
-            if (dot(geomN, worldNormal) > 0.2) {
-                ssgiN = safeNormalize(mix(geomN, worldNormal, 0.25));
+        mat3 mv3 = mat3(gbufferModelView);
+        vec3 viewNormal = safeNormalize(mv3 * worldNormal);
+        vec3 ssgiN = viewNormal;
+        float lenVx = length(dVx);
+        float lenVy = length(dVy);
+        if (lenVx > 1e-7 && lenVy > 1e-7 && max(lenVx, lenVy) < 0.12 + dist * 0.03) {
+            vec3 rawGeomN = cross(dVx / lenVx, dVy / lenVy);
+            float gLen = length(rawGeomN);
+            if (gLen > 1e-5) {
+                vec3 geomN = rawGeomN / gLen;
+                if (dot(geomN, -viewPos) < 0.0) geomN = -geomN;
+                if (dot(geomN, viewNormal) > 0.2) {
+                    ssgiN = safeNormalize(mix(geomN, viewNormal, 0.25));
+                }
             }
         }
 
-        float ssgiStrength = 0.52;
+        float ssgiStrength = 0.62;
         #if SSGI_STRENGTH == 1
-            ssgiStrength = 0.26;
+            ssgiStrength = 0.32;
         #elif SSGI_STRENGTH == 3
-            ssgiStrength = 0.88;
+            ssgiStrength = 1.00;
         #endif
 
-        float distFade = 1.0 - smoothstep(42.0, 64.0, dist);
+        float invProjX = 1.0 / gbufferProjection[0][0];
+        float invProjY = 1.0 / gbufferProjection[1][1];
+        float proj20 = gbufferProjection[2][0];
+        float proj21 = gbufferProjection[2][1];
+        float proj22 = gbufferProjection[2][2];
+        float proj32 = gbufferProjection[3][2];
+
+        float distFade = smoothstep(0.12, 0.55, dist) * (1.0 - smoothstep(42.0, 64.0, dist));
         float aspect = viewWidth / max(viewHeight, 1.0);
         float maxRadiusUV = clamp(0.24 / (1.0 + dist * 0.035), 0.055, 0.24);
 
         vec3 giSum = vec3(0.0);
         float wSum = 0.0;
-        const int GI_TAPS = 12;
+        #if SSGI_STRENGTH == 3
+            const int GI_TAPS = 12;
+        #else
+            const int GI_TAPS = 8;
+        #endif
         float startAng = ign * 6.2831853;
 
         for (int i = 0; i < GI_TAPS; i++) {
@@ -117,19 +134,22 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
             float sd = texture(depthtex1, sUV).r;
             if (sd >= 0.9999) continue;
 
-            vec4 sView4 = gbufferProjectionInverse * vec4(vec3(sUV, sd) * 2.0 - 1.0, 1.0);
-            if (abs(sView4.w) < 1e-5) continue;
-            vec3 sPlayer = (gbufferModelViewInverse * vec4(sView4.xyz / sView4.w, 1.0)).xyz;
-            vec3 diff = sPlayer - playerPos;
+            float ndcZ = sd * 2.0 - 1.0;
+            float denomZ = ndcZ + proj22;
+            if (abs(denomZ) < 1e-5) continue;
+            float sz = -proj32 / denomZ;
+            vec2 sNdcXY = sUV * 2.0 - 1.0;
+            vec3 sView = vec3(-(sNdcXY.x + proj20) * invProjX * sz, -(sNdcXY.y + proj21) * invProjY * sz, sz);
+            vec3 diff = sView - viewPos;
             float dLen = length(diff);
             if (dLen < 0.15 || dLen > 14.0) continue;
 
             vec3 dir = diff / dLen;
             float nd = dot(ssgiN, dir);
             if (nd < -0.25) continue;
-            float recvCos = clamp(nd * 0.72 + 0.28, 0.0, 1.0);
+            float recvCos = clamp((nd + 0.25) / 1.25, 0.0, 1.0);
 
-            vec3 sNorm = safeNormalize(texture(colortex1, sUV).rgb * 2.0 - 1.0);
+            vec3 sNorm = safeNormalize(mv3 * (texture(colortex1, sUV).rgb * 2.0 - 1.0));
             float emitCos = clamp(dot(sNorm, -dir) * 0.70 + 0.35, 0.05, 1.0);
 
             float mip = clamp(log2(max(r * viewHeight * 0.65, 1.0)), 4.2, 6.8);
@@ -137,7 +157,7 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
             if (any(isnan(sRad)) || any(isinf(sRad))) continue;
             sRad = clamp(sRad, vec3(0.0), vec3(4.5));
             float sLuma = max(dot(sRad, vec3(0.2126, 0.7152, 0.0722)), 0.0);
-            sRad = max(mix(vec3(sLuma), sRad, 1.15), vec3(0.0)) / (1.0 + sLuma * 1.45);
+            sRad = max(mix(vec3(sLuma), sRad, 1.20), vec3(0.0)) / (1.0 + sLuma * 1.15);
 
             float nearRamp = smoothstep(0.35, 1.25, dLen);
             float falloff = nearRamp * (1.0 - smoothstep(2.0, 14.0, dLen)) / (1.0 + dLen * dLen * 0.06);
@@ -147,10 +167,15 @@ vec3 computeSSGI(vec2 uv, vec3 playerPos, vec3 worldNormal, vec3 baseCol, float 
         }
 
         if (wSum < 0.001) return vec3(0.0);
-        vec3 indirect = giSum / max(wSum, 1.15);
+        #if GI_TAPS >= 12
+            float wFloor = 1.05;
+        #else
+            float wFloor = 0.72;
+        #endif
+        vec3 indirect = giSum / max(wSum, wFloor);
         float baseLuma = dot(baseCol, vec3(0.2126, 0.7152, 0.0722));
-        vec3 surfHue = mix(vec3(1.0), clamp(baseCol / max(baseLuma, 0.015), vec3(0.35), vec3(1.60)), 0.55);
-        vec3 giOut = indirect * surfHue * 0.52 * ssgiStrength * distFade;
+        vec3 surfHue = mix(vec3(1.0), clamp(baseCol / max(baseLuma, 0.015), vec3(0.35), vec3(1.60)), 0.60);
+        vec3 giOut = indirect * surfHue * 0.78 * ssgiStrength * distFade;
         if (any(isnan(giOut)) || any(isinf(giOut))) return vec3(0.0);
         return max(giOut, vec3(0.0));
     #endif
@@ -177,7 +202,7 @@ void main() {
     #if SSGI_STRENGTH > 0
         if (isEyeInWater == 0 && depth < 1.0 && abs(depth - depthSolid) < 0.0001 && dist < 64.0 && texture(colortex2, texcoord).b < 0.88) {
             vec3 ssgiWorldN = safeNormalize(texture(colortex1, texcoord).rgb * 2.0 - 1.0);
-            col += computeSSGI(texcoord, playerPos, ssgiWorldN, col, ign);
+            col += computeSSGI(texcoord, viewPos, ssgiWorldN, col, ign);
         }
     #endif
 
@@ -204,8 +229,14 @@ void main() {
 
             float marchMax = (fogDepth >= 1.0) ? 95.0 : min(dist, 95.0);
             if (marchMax > 1.2) {
-                const int STEPS = 20;
-                const float INV_S = 1.0 / 20.0;
+                #if VOLUMETRIC_FOG == 1
+                    const int STEPS = 10;
+                #elif VOLUMETRIC_FOG == 3
+                    const int STEPS = 18;
+                #else
+                    const int STEPS = 14;
+                #endif
+                const float INV_S = 1.0 / float(STEPS);
                 vec3 riseDrift = vec3(frameTimeCounter * 0.25, -frameTimeCounter * 0.85, frameTimeCounter * 0.18);
 
                 vec3 inScatter = vec3(0.0);
@@ -229,22 +260,11 @@ void main() {
 
                     // 3Dボクセル光源（溶岩の赤・魂の炎の蒼・ポータルの紫・グロウストーンの金）の霧内散乱！
                     vec3 voxelGlow = vec3(0.0);
-                    if (d0 < 31.0 * getVoxelScale()) {
+                    if (dMid < getVoxelMaxRangeBlocks()) {
                         #ifdef ENABLE_VOXEL_LIGHT
-                            vec3 vPosA = worldToVoxelPosF(cameraPosition + worldDir * mix(d0, d1, 0.25), cameraPosition);
-                            vec3 vPosB = worldToVoxelPosF(cameraPosition + worldDir * mix(d0, d1, 0.75), cameraPosition);
-                            vec3 vRGB = vec3(0.0);
-                            float vCnt = 0.0;
-                            if (all(greaterThan(vPosA, vec3(1.0))) && all(lessThan(vPosA, vec3(63.0)))) {
-                                vRGB += texture(voxelLightBTex, vPosA / 64.0).rgb;
-                                vCnt += 1.0;
-                            }
-                            if (all(greaterThan(vPosB, vec3(1.0))) && all(lessThan(vPosB, vec3(63.0)))) {
-                                vRGB += texture(voxelLightBTex, vPosB / 64.0).rgb;
-                                vCnt += 1.0;
-                            }
-                            if (vCnt > 0.5) {
-                                vRGB /= vCnt;
+                            vec3 vPos = worldToVoxelPosF(worldP, cameraPosition);
+                            if (all(greaterThan(vPos, vec3(1.0))) && all(lessThan(vPos, vec3(VOXEL_SIZE_F - 1.0)))) {
+                                vec3 vRGB = texture(voxelLightBTex, vPos / VOXEL_SIZE_F).rgb;
                                 voxelGlow = pow(max(vRGB, vec3(0.0)), vec3(2.0)) * (0.45 + 0.95 * n3) * smoothstep(0.6, 2.5, dMid) * 0.95;
                             }
                         #endif

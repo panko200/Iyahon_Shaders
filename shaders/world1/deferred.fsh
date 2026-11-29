@@ -128,21 +128,19 @@ vec3 getVoxelBlockLightTint(vec3 worldPos, vec3 sampleNormal, bool needGrad, out
         return defaultTint;
     #else
         vec3 vPosF = worldToVoxelPosF(worldPos + sampleNormal * 0.50, cameraPosition);
-        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-            vec3 uvc = vPosF / 64.0;
+        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(VOXEL_SIZE_F - 1.0)))) {
+            vec3 uvc = vPosF / VOXEL_SIZE_F;
             vec3 vRGB = texture(voxelLightBTex, uvc).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
-            float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
+            float edgeFade = 1.0 - smoothstep(VOXEL_HALF_F - 8.0, VOXEL_HALF_F - 1.2, length(vPosF - vec3(VOXEL_HALF_F)));
             #ifdef ENABLE_BLOCKLIGHT_PBR
                 if (needGrad && edgeFade > 0.01) {
-                    const float stepV = 1.0 / 64.0;
-                    float lxP = dot(texture(voxelLightBTex, uvc + vec3( stepV, 0.0, 0.0)).rgb, vec3(0.3333));
-                    float lxN = dot(texture(voxelLightBTex, uvc + vec3(-stepV, 0.0, 0.0)).rgb, vec3(0.3333));
-                    float lyP = dot(texture(voxelLightBTex, uvc + vec3(0.0,  stepV, 0.0)).rgb, vec3(0.3333));
-                    float lyN = dot(texture(voxelLightBTex, uvc + vec3(0.0, -stepV, 0.0)).rgb, vec3(0.3333));
-                    float lzP = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0,  stepV)).rgb, vec3(0.3333));
-                    float lzN = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0, -stepV)).rgb, vec3(0.3333));
-                    voxelGrad = vec3(lxP - lxN, lyP - lyN, lzP - lzN) * edgeFade;
+                    float stepV = 1.0 / VOXEL_SIZE_F;
+                    float lC  = dot(vRGB, vec3(0.3333));
+                    float lxP = dot(texture(voxelLightBTex, uvc + vec3(stepV, 0.0, 0.0)).rgb, vec3(0.3333));
+                    float lyP = dot(texture(voxelLightBTex, uvc + vec3(0.0, stepV, 0.0)).rgb, vec3(0.3333));
+                    float lzP = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0, stepV)).rgb, vec3(0.3333));
+                    voxelGrad = vec3(lxP - lC, lyP - lC, lzP - lC) * (2.0 * edgeFade);
                 }
             #endif
             if (vPeak > 0.002) {
@@ -265,6 +263,51 @@ vec3 renderEndUniverse(vec3 worldDir, float t) {
     return skyCol;
 }
 
+vec3 reconstructPlayerPos(vec2 uv, float d) {
+    vec4 vp = gbufferProjectionInverse * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+    return (gbufferModelViewInverse * vec4(vp.xyz / vp.w, 1.0)).xyz;
+}
+
+vec3 computeGeoNormal(vec2 uv, float depth, vec3 playerPos, vec3 viewDirWorld, vec3 fallbackNormal, float geomDist) {
+    vec3 dPx = dFdx(playerPos);
+    vec3 dPy = dFdy(playerPos);
+    float edgeThresh = 0.14 + geomDist * 0.03;
+    float lenX = length(dPx);
+    float lenY = length(dPy);
+    vec3 rawGeoN = vec3(0.0);
+    if (lenX > 1e-7 && lenY > 1e-7 && max(lenX, lenY) < edgeThresh) {
+        rawGeoN = cross(dPx / lenX, dPy / lenY);
+    } else {
+        vec2 texel = 1.0 / max(vec2(textureSize(depthtex0, 0)), vec2(1.0));
+        vec2 uvL = clamp(uv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uvR = clamp(uv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uvD = clamp(uv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0));
+        vec2 uvU = clamp(uv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0));
+        float dL = texture(depthtex0, uvL).r;
+        float dR = texture(depthtex0, uvR).r;
+        float dD = texture(depthtex0, uvD).r;
+        float dU = texture(depthtex0, uvU).r;
+        vec3 dx = (abs(dR - depth) < abs(dL - depth))
+            ? (reconstructPlayerPos(uvR, dR) - playerPos)
+            : (playerPos - reconstructPlayerPos(uvL, dL));
+        vec3 dy = (abs(dU - depth) < abs(dD - depth))
+            ? (reconstructPlayerPos(uvU, dU) - playerPos)
+            : (playerPos - reconstructPlayerPos(uvD, dD));
+        float ldx = length(dx);
+        float ldy = length(dy);
+        if (ldx > 1e-7 && ldy > 1e-7 && max(ldx, ldy) < edgeThresh * 1.6) {
+            rawGeoN = cross(dx / ldx, dy / ldy);
+        }
+    }
+    float geoLen = length(rawGeoN);
+    if (geoLen > 1e-5) {
+        vec3 gN = rawGeoN / geoLen;
+        if (dot(gN, viewDirWorld) < 0.0) gN = -gN;
+        return gN;
+    }
+    return fallbackNormal;
+}
+
 void main() {
     float depth = texture(depthtex0, texcoord).r;
     float depthNoHand = texture(depthtex2, texcoord).r;
@@ -307,6 +350,8 @@ void main() {
     vec3 worldPos = playerPos + cameraPosition;
     float geomDist = length(playerPos);
     vec3 viewDirWorld = safeNormalize(-playerPos);
+    vec3 geoNormalRaw = computeGeoNormal(texcoord, depth, playerPos, viewDirWorld, worldNormal, geomDist);
+    vec3 geoNormal = isHand ? worldNormal : geoNormalRaw;
 
     #if AO_QUALITY > 0
         float rawAO = texture(aoOutTex, texcoord).r;
@@ -324,21 +369,22 @@ void main() {
     vec3 endAmbient = vec3(0.11, 0.075, 0.21) * hemi * ao;
 
     vec3 voxelGrad = vec3(0.0);
-    bool needBlockGrad = (!isHand && !isEmissive && blockLight > 0.02);
+    float blockGradFade = 1.0 - smoothstep(26.0, 42.0, geomDist);
+    bool needBlockGrad = (!isHand && !isEmissive && blockLight > 0.02 && blockGradFade > 0.005);
     vec3 placedTint = isHand
         ? getVoxelBlockLightTint(cameraPosition, vec3(0.0, 1.0, 0.0), false, voxelGrad)
-        : getVoxelBlockLightTint(worldPos, worldNormal, needBlockGrad, voxelGrad);
+        : getVoxelBlockLightTint(worldPos, geoNormal, needBlockGrad, voxelGrad);
 
-    vec3 blockLightDir = worldNormal;
+    vec3 blockLightDir = geoNormal;
     float blockDirConf = 0.0;
     float blockDiff = 1.0;
     #ifdef ENABLE_BLOCKLIGHT_PBR
         if (needBlockGrad) {
             float voxLen = length(voxelGrad);
-            float voxStrength = smoothstep(0.004, 0.045, voxLen);
+            float voxStrength = smoothstep(0.004, 0.045, voxLen) * blockGradFade;
             if (voxStrength > 0.001) {
                 vec3 voxDir = safeNormalize(voxelGrad);
-                blockLightDir = safeNormalize(voxDir * 0.90 + worldNormal * 0.18);
+                blockLightDir = safeNormalize(voxDir * 0.90 + geoNormal * 0.18);
                 blockDirConf = voxStrength;
                 float NdotBL = max(dot(worldNormal, blockLightDir), 0.0);
                 blockDiff = mix(1.0, 0.42 + 0.78 * NdotBL, voxStrength);
@@ -382,9 +428,10 @@ void main() {
         finalColor += bhDirectCol * ggxSpec * directSpecWeight;
 
         #ifdef ENABLE_BLOCKLIGHT_PBR
-            if (!isEmissive && blockLight > 0.03) {
+            if (!isEmissive && blockLight > 0.03 && blockDirConf > 0.005) {
+                float blockGeoMask = smoothstep(-0.08, 0.15, dot(geoNormal, blockLightDir));
                 vec3 blockGGX = evalGGXSpecular(worldNormal, viewDirWorld, blockLightDir, roughness, F0);
-                finalColor += placedBaseLight * blockGGX * directSpecWeight * (0.42 + 0.58 * blockDirConf) * 0.65;
+                finalColor += placedBaseLight * blockGGX * directSpecWeight * smoothstep(0.0, 0.35, blockDirConf) * blockGeoMask * 0.65;
             }
             if (!isHand && (handRawLight.r + handRawLight.g + handRawLight.b) > 0.001) {
                 vec3 handGGX = evalGGXSpecular(worldNormal, viewDirWorld, handLightDir, roughness, F0);

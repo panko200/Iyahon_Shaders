@@ -57,7 +57,7 @@ void main() {
     #ifdef ENABLE_VOXEL_LIGHT
         if (blockEntityId == 10019) {
             ivec3 vCoord = worldToVoxelCell(worldPos - worldNormal * 0.05, cameraPosition);
-            if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
+            if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(VOXEL_SIZE)))) {
                 imageAtomicOr(voxelMapImg, vCoord, 8u);
             }
         }

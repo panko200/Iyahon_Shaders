@@ -170,7 +170,7 @@ void main() {
         }
     #endif
 
-    // 溶岩真上の空気だけを繊細にゆらめかせる（遠景は揺らさず酔わない！）
+    // 溶岩真上の空気 ＋ ネザー遠景の繊細・短周期リアル陽炎（ENABLE_LAVA_HEAT_HAZE で切替可能）
     vec2 uv = texcoord;
     float d0 = texture(depthtex0, texcoord).r;
     float d2 = texture(depthtex2, texcoord).r;
@@ -178,8 +178,23 @@ void main() {
 
     if (!isHand && isEyeInWater == 0) {
         float pixDist = linearizeDepth(clamp(d0, 0.001, 0.9999));
-        float farHaze = 0.0;
-        uv = applyLavaHeatUV(texcoord, pixDist, farHaze);
+        uv = applyLavaHeatUV(texcoord, pixDist, 0.0);
+        #ifdef ENABLE_LAVA_HEAT_HAZE
+            float hazeMask = smoothstep(22.0, 68.0, pixDist);
+            if (hazeMask > 0.005) {
+                float t = frameTimeCounter;
+                float wx = sin(uv.y * 140.0 - t * 9.5 + sin(uv.x * 58.0 + t * 3.2)) * 0.62
+                         + cos(uv.y * 235.0 - t * 14.0 - uv.x * 84.0) * 0.38;
+                float wy = cos(uv.x * 115.0 + uv.y * 92.0 - t * 8.2) * 0.40;
+                vec2 off = vec2(wx, wy) * (0.00036 * hazeMask);
+                vec2 candUV = clamp(uv + off, 0.002, 0.998);
+                float cd0 = texture(depthtex0, candUV).r;
+                float cd2 = texture(depthtex2, candUV).r;
+                if (cd0 >= cd2 - 0.0001 && linearizeDepth(clamp(cd0, 0.001, 0.9999)) > 18.0) {
+                    uv = candUV;
+                }
+            }
+        #endif
     }
 
     vec3 col = texture(colortex0, uv).rgb;

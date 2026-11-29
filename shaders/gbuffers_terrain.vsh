@@ -61,7 +61,7 @@ void main() {
         #endif
         vec3 blockCenterWorld = worldPos + at_midBlock.xyz / 64.0;
         ivec3 vCoord = worldToVoxelCell(blockCenterWorld, cameraPosition);
-        if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(64)))) {
+        if (all(greaterThanEqual(vCoord, ivec3(0))) && all(lessThan(vCoord, ivec3(VOXEL_SIZE)))) {
             uint emitBit = getPlacedBlockLightBit(id);
             if (emitBit != 0u) {
                 imageAtomicOr(voxelMapImg, vCoord, emitBit);

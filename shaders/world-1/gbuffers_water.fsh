@@ -224,12 +224,12 @@ vec3 getVoxelBlockLightTint(vec3 wPos, vec3 wNormal) {
         return defaultTint;
     #else
         vec3 vPosF = worldToVoxelPosF(wPos + wNormal * 0.50, cameraPosition);
-        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-            vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
+        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(VOXEL_SIZE_F - 1.0)))) {
+            vec3 vRGB = texture(voxelLightBTex, vPosF / VOXEL_SIZE_F).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
             if (vPeak > 0.002) {
                 vec3 normCol = vRGB / vPeak;
-                float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
+                float edgeFade = 1.0 - smoothstep(VOXEL_HALF_F - 8.0, VOXEL_HALF_F - 1.2, length(vPosF - vec3(VOXEL_HALF_F)));
                 float blend = smoothstep(0.002, 0.04, vPeak) * edgeFade;
                 return mix(defaultTint, normCol, blend);
             }
@@ -795,9 +795,12 @@ void main() {
         vec3 causticLight = vec3(0.0);
         if (!isWaterfall) {
             float causticsFade = exp(-effDepth * 0.30) * smoothstep(0.08, 0.60, effDepth) * (1.0 - smoothstep(18.0, 42.0, viewDist));
-            vec2 causticUV = terrainWorldPos.xz + lightDir.xz * effDepth * 0.22;
-            vec3 caustics = computePrismCaustics(causticUV, frameTimeCounter);
-            causticLight = directCol * caustics * causticsFade * shadow * skyLight * 0.24 * transmittance;
+            float cWeight = causticsFade * shadow * skyLight;
+            if (cWeight > 0.005) {
+                vec2 causticUV = terrainWorldPos.xz + lightDir.xz * effDepth * 0.22;
+                vec3 caustics = computePrismCaustics(causticUV, frameTimeCounter);
+                causticLight = directCol * caustics * cWeight * 0.24 * transmittance;
+            }
         }
 
         float sssDir = pow(max(dot(-viewDirWorld, lightDir), 0.0), 4.0) * (0.35 + 0.65 * waveHeight);

@@ -10,6 +10,7 @@
 #define ENABLE_GODRAYS
 #define ENABLE_VOXEL_LIGHT
 #define VOXEL_LIGHT_RANGE 1 // [0 1 2 3]
+//#define ENABLE_VOXEL_1X1
 #define ENABLE_DYNAMIC_LIGHT
 #define ENABLE_BLOOM
 
@@ -161,8 +162,33 @@ float getPomDepth() {
     #endif
 }
 
-float getVoxelScale() {
+#ifdef ENABLE_VOXEL_1X1
     #if VOXEL_LIGHT_RANGE == 0
+        #define VOXEL_SIZE 64
+        #define VOXEL_WG 16
+    #elif VOXEL_LIGHT_RANGE == 2
+        #define VOXEL_SIZE 192
+        #define VOXEL_WG 48
+    #elif VOXEL_LIGHT_RANGE == 3
+        #define VOXEL_SIZE 256
+        #define VOXEL_WG 64
+    #else
+        #define VOXEL_SIZE 128
+        #define VOXEL_WG 32
+    #endif
+#else
+    #define VOXEL_SIZE 64
+    #define VOXEL_WG 16
+#endif
+
+const float VOXEL_SIZE_F = float(VOXEL_SIZE);
+const float VOXEL_HALF_F = VOXEL_SIZE_F * 0.5;
+const int   VOXEL_HALF_I = VOXEL_SIZE / 2;
+
+float getVoxelScale() {
+    #ifdef ENABLE_VOXEL_1X1
+        return 1.0;
+    #elif VOXEL_LIGHT_RANGE == 0
         return 1.0;
     #elif VOXEL_LIGHT_RANGE == 2
         return 3.0;
@@ -174,7 +200,9 @@ float getVoxelScale() {
 }
 
 float getVoxelDecay() {
-    #if VOXEL_LIGHT_RANGE == 0
+    #ifdef ENABLE_VOXEL_1X1
+        return 0.895;
+    #elif VOXEL_LIGHT_RANGE == 0
         return 0.895;
     #elif VOXEL_LIGHT_RANGE == 2
         return 0.725;
@@ -186,7 +214,9 @@ float getVoxelDecay() {
 }
 
 float getVoxelWallPass() {
-    #if VOXEL_LIGHT_RANGE == 0
+    #ifdef ENABLE_VOXEL_1X1
+        return 0.06;
+    #elif VOXEL_LIGHT_RANGE == 0
         return 0.06;
     #elif VOXEL_LIGHT_RANGE == 2
         return 0.52;
@@ -197,12 +227,16 @@ float getVoxelWallPass() {
     #endif
 }
 
+float getVoxelMaxRangeBlocks() {
+    return (VOXEL_HALF_F - 1.0) * getVoxelScale();
+}
+
 ivec3 worldToVoxelCell(vec3 wPos, vec3 camPos) {
     float s = getVoxelScale();
-    return ivec3(floor(wPos / s)) - ivec3(floor(camPos / s)) + ivec3(32);
+    return ivec3(floor(wPos / s)) - ivec3(floor(camPos / s)) + ivec3(VOXEL_HALF_I);
 }
 
 vec3 worldToVoxelPosF(vec3 wPos, vec3 camPos) {
     float s = getVoxelScale();
-    return (wPos / s) - floor(camPos / s) + vec3(32.0);
+    return (wPos / s) - floor(camPos / s) + vec3(VOXEL_HALF_F);
 }

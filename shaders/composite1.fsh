@@ -1,4 +1,5 @@
 #version 330 compatibility
+#include "/settings.glsl"
 
 const bool colortex3MipmapEnabled = true;
 
@@ -11,26 +12,34 @@ in vec2 texcoord;
 /* RENDERTARGETS: 3 */
 layout(location = 0) out vec4 bloomOut;
 
-vec3 sampleBlurMip(vec2 uv, float lod) {
-    vec2 texel = (1.0 / vec2(viewWidth, viewHeight)) * exp2(lod);
-    vec3 c = textureLod(colortex3, uv, lod).rgb * 0.25;
-    c += textureLod(colortex3, uv + vec2( texel.x,  texel.y), lod).rgb * 0.125;
-    c += textureLod(colortex3, uv + vec2(-texel.x,  texel.y), lod).rgb * 0.125;
-    c += textureLod(colortex3, uv + vec2( texel.x, -texel.y), lod).rgb * 0.125;
-    c += textureLod(colortex3, uv + vec2(-texel.x, -texel.y), lod).rgb * 0.125;
-    c += textureLod(colortex3, uv + vec2( texel.x * 1.5, 0.0), lod).rgb * 0.0625;
-    c += textureLod(colortex3, uv + vec2(-texel.x * 1.5, 0.0), lod).rgb * 0.0625;
-    c += textureLod(colortex3, uv + vec2(0.0,  texel.y * 1.5), lod).rgb * 0.0625;
-    c += textureLod(colortex3, uv + vec2(0.0, -texel.y * 1.5), lod).rgb * 0.0625;
+vec3 sampleBlur5(vec2 uv, float lod) {
+    vec2 texel = (1.25 / vec2(viewWidth, viewHeight)) * exp2(lod);
+    vec3 c = textureLod(colortex3, uv, lod).rgb * 0.28;
+    c += (textureLod(colortex3, uv + vec2( texel.x,  texel.y), lod).rgb
+        + textureLod(colortex3, uv + vec2(-texel.x,  texel.y), lod).rgb
+        + textureLod(colortex3, uv + vec2( texel.x, -texel.y), lod).rgb
+        + textureLod(colortex3, uv + vec2(-texel.x, -texel.y), lod).rgb) * 0.18;
     return c;
 }
 
+vec3 sampleBlur4(vec2 uv, float lod) {
+    vec2 texel = (1.15 / vec2(viewWidth, viewHeight)) * exp2(lod);
+    return (textureLod(colortex3, uv + vec2( texel.x,  texel.y), lod).rgb
+          + textureLod(colortex3, uv + vec2(-texel.x,  texel.y), lod).rgb
+          + textureLod(colortex3, uv + vec2( texel.x, -texel.y), lod).rgb
+          + textureLod(colortex3, uv + vec2(-texel.x, -texel.y), lod).rgb) * 0.25;
+}
+
 void main() {
-    vec3 bloom = vec3(0.0);
-    bloom += sampleBlurMip(texcoord, 1.0) * 0.16;
-    bloom += sampleBlurMip(texcoord, 2.0) * 0.24;
-    bloom += sampleBlurMip(texcoord, 3.0) * 0.28;
-    bloom += sampleBlurMip(texcoord, 4.0) * 0.24;
-    bloom += sampleBlurMip(texcoord, 5.0) * 0.18;
-    bloomOut = vec4(bloom, 1.0);
+    #ifndef ENABLE_BLOOM
+        bloomOut = vec4(0.0);
+        return;
+    #else
+        vec3 bloom = sampleBlur5(texcoord, 1.0) * 0.16
+                   + sampleBlur5(texcoord, 2.0) * 0.24
+                   + sampleBlur5(texcoord, 3.0) * 0.28
+                   + sampleBlur4(texcoord, 4.0) * 0.24
+                   + sampleBlur4(texcoord, 5.0) * 0.18;
+        bloomOut = vec4(bloom, 1.0);
+    #endif
 }

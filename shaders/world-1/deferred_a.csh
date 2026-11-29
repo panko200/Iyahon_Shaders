@@ -2,14 +2,14 @@
 #include "/settings.glsl"
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
-const ivec3 workGroups = ivec3(16, 16, 16);
+const ivec3 workGroups = ivec3(VOXEL_WG, VOXEL_WG, VOXEL_WG);
 
 uniform usampler3D voxelMapTex;
 uniform sampler3D voxelLightATex;
-layout(rgba16f) uniform writeonly image3D voxelLightBImg;
+layout(rgba8) uniform writeonly image3D voxelLightBImg;
 
 vec3 fetchA(ivec3 c) {
-    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(64)))) {
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(VOXEL_SIZE)))) {
         return vec3(0.0);
     }
     return texelFetch(voxelLightATex, c, 0).rgb;
@@ -17,6 +17,7 @@ vec3 fetchA(ivec3 c) {
 
 void main() {
     ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(pos, ivec3(VOXEL_SIZE)))) return;
 
     #ifndef ENABLE_VOXEL_LIGHT
         imageStore(voxelLightBImg, pos, vec4(0.0));

@@ -38,6 +38,8 @@ value.VOXEL_LIGHT_RANGE.0=32m (Fine 1-Block)
 value.VOXEL_LIGHT_RANGE.1=64m (Balanced)
 value.VOXEL_LIGHT_RANGE.2=96m (Wide)
 value.VOXEL_LIGHT_RANGE.3=128m (Ultra Wide)
+option.ENABLE_VOXEL_1X1=Full 1x1x1 Voxel Light Precision
+option.ENABLE_VOXEL_1X1.comment=Keeps exact 1-block precision even at 64m-128m range by expanding the 3D voxel grid (heavier GPU/VRAM usage; Off recommended by default).
 option.ENABLE_DYNAMIC_LIGHT=Colored Dynamic Handlight
 option.ENABLE_BLOOM=Cinematic Bloom
 

@@ -44,7 +44,7 @@ uniform float rainStrength;
 uniform float wetness;
 uniform float thunderStrength;
 uniform vec4 lightningBoltPosition;
-uniform float biome_precipitation;
+uniform int biome_precipitation;
 uniform float temperature;
 uniform float viewWidth;
 uniform float viewHeight;
@@ -179,21 +179,19 @@ vec3 getVoxelBlockLightTint(vec3 worldPos, vec3 sampleNormal, bool needGrad, out
         return defaultTint;
     #else
         vec3 vPosF = worldToVoxelPosF(worldPos + sampleNormal * 0.50, cameraPosition);
-        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-            vec3 uvc = vPosF / 64.0;
+        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(VOXEL_SIZE_F - 1.0)))) {
+            vec3 uvc = vPosF / VOXEL_SIZE_F;
             vec3 vRGB = texture(voxelLightBTex, uvc).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
-            float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
+            float edgeFade = 1.0 - smoothstep(VOXEL_HALF_F - 8.0, VOXEL_HALF_F - 1.2, length(vPosF - vec3(VOXEL_HALF_F)));
             #ifdef ENABLE_BLOCKLIGHT_PBR
                 if (needGrad && edgeFade > 0.01) {
-                    const float stepV = 1.0 / 64.0;
-                    float lxP = dot(texture(voxelLightBTex, uvc + vec3( stepV, 0.0, 0.0)).rgb, vec3(0.3333));
-                    float lxN = dot(texture(voxelLightBTex, uvc + vec3(-stepV, 0.0, 0.0)).rgb, vec3(0.3333));
-                    float lyP = dot(texture(voxelLightBTex, uvc + vec3(0.0,  stepV, 0.0)).rgb, vec3(0.3333));
-                    float lyN = dot(texture(voxelLightBTex, uvc + vec3(0.0, -stepV, 0.0)).rgb, vec3(0.3333));
-                    float lzP = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0,  stepV)).rgb, vec3(0.3333));
-                    float lzN = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0, -stepV)).rgb, vec3(0.3333));
-                    voxelGrad = vec3(lxP - lxN, lyP - lyN, lzP - lzN) * edgeFade;
+                    float stepV = 1.0 / VOXEL_SIZE_F;
+                    float lC  = dot(vRGB, vec3(0.3333));
+                    float lxP = dot(texture(voxelLightBTex, uvc + vec3(stepV, 0.0, 0.0)).rgb, vec3(0.3333));
+                    float lyP = dot(texture(voxelLightBTex, uvc + vec3(0.0, stepV, 0.0)).rgb, vec3(0.3333));
+                    float lzP = dot(texture(voxelLightBTex, uvc + vec3(0.0, 0.0, stepV)).rgb, vec3(0.3333));
+                    voxelGrad = vec3(lxP - lC, lyP - lC, lzP - lC) * (2.0 * edgeFade);
                 }
             #endif
             if (vPeak > 0.002) {
@@ -231,6 +229,20 @@ vec3 evalGGXSpecular(vec3 N, vec3 V, vec3 L, float roughness, vec3 F0) {
     return min((D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * NdotL, vec3(4.0));
 }
 
+float getAuroraBiomeMask() {
+    #if AURORA_MODE == 2
+        return 1.0;
+    #elif AURORA_MODE == 1
+        if (biome_precipitation == 2) return 1.0;
+        if (biome_precipitation == 1 && temperature > -5.0 && temperature < 0.32) {
+            return (1.0 - smoothstep(0.12, 0.32, temperature)) * 0.85;
+        }
+        return 0.0;
+    #else
+        return 0.0;
+    #endif
+}
+
 vec3 renderAurora(vec3 worldDir, float nightFactor, float rain, float ign) {
     #if AURORA_MODE == 0
         return vec3(0.0);
@@ -238,13 +250,7 @@ vec3 renderAurora(vec3 worldDir, float nightFactor, float rain, float ign) {
         if (worldDir.y <= 0.035 || nightFactor < 0.05 || rain > 0.85) return vec3(0.0);
         if (fogColor.r > fogColor.b * 1.8 + 0.08 && fogColor.g < 0.16) return vec3(0.0);
 
-        float biomeMask = 1.0;
-        #if AURORA_MODE == 1
-            biomeMask = step(1.5, biome_precipitation);
-            if (biome_precipitation > 0.5 && biome_precipitation < 1.5 && temperature > -5.0 && temperature < 0.28) {
-                biomeMask = max(biomeMask, (1.0 - smoothstep(0.10, 0.28, temperature)) * 0.72);
-            }
-        #endif
+        float biomeMask = getAuroraBiomeMask();
         if (biomeMask < 0.01) return vec3(0.0);
 
         const int A_STEPS = 18;
@@ -424,10 +430,10 @@ void marchLowClouds(vec3 worldDir, float maxDist, vec3 lightDir, float sunHeight
 
     #if GIANT_CLOUDS > 0
         float slabTop = GIANT_CLOUD_TOP;
-        int steps = isFrontPass ? 12 : 20;
+        int steps = isFrontPass ? 10 : 16;
     #else
         float slabTop = mix(LOW_CLOUD_TOP, LOW_CLOUD_TOP + 38.0, thunder);
-        int steps = isFrontPass ? 10 : 16;
+        int steps = isFrontPass ? 8 : 13;
     #endif
 
     float tStart, tEnd;
@@ -467,7 +473,7 @@ void marchLowClouds(vec3 worldDir, float maxDist, vec3 lightDir, float sunHeight
     float horizonSmooth = inside ? 1.0 : smoothstep(0.030, 0.135, abs(worldDir.y));
     float invSteps = 1.0 / float(steps);
 
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 16; i++) {
         if (i >= steps) break;
         float u = (float(i) + ign) * invSteps;
         float t = tStart + span * mix(u, u * u, curveBlend);
@@ -479,8 +485,8 @@ void marchLowClouds(vec3 worldDir, float maxDist, vec3 lightDir, float sunHeight
 
         if (dens > 0.004) {
             float d1 = sampleLowCloudShadowFast(p + lightDir * 28.0, frameTimeCounter, rain, thunder, towerAmt);
-            float d2 = sampleLowCloudShadowFast(p + lightDir * mix(72.0, 130.0, towerAmt), frameTimeCounter, rain, thunder, towerAmt);
-            float lightDepth = (d1 * 0.95 + d2 * 1.55) * (1.30 + rain * 0.65 + thunder * 1.0);
+            float d2 = (dens > 0.025) ? sampleLowCloudShadowFast(p + lightDir * mix(72.0, 130.0, towerAmt), frameTimeCounter, rain, thunder, towerAmt) : d1;
+            float lightDepth = (dens > 0.025 ? (d1 * 0.95 + d2 * 1.55) : (d1 * 2.20)) * (1.30 + rain * 0.65 + thunder * 1.0);
 
             float beerExp = mix(2.2, 3.8, moonDirectMask);
             float beer1 = exp(-lightDepth * beerExp);
@@ -675,27 +681,75 @@ vec3 distortShadowClipPos(vec3 clipPos, out float distortFactor) {
     return clipPos;
 }
 
+vec3 reconstructPlayerPos(vec2 uv, float d) {
+    vec4 vp = gbufferProjectionInverse * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+    return (gbufferModelViewInverse * vec4(vp.xyz / vp.w, 1.0)).xyz;
+}
+
+vec3 computeGeoNormal(vec2 uv, float depth, vec3 playerPos, vec3 viewDirWorld, vec3 fallbackNormal, float geomDist) {
+    vec3 dPx = dFdx(playerPos);
+    vec3 dPy = dFdy(playerPos);
+    float edgeThresh = 0.14 + geomDist * 0.03;
+    float lenX = length(dPx);
+    float lenY = length(dPy);
+    vec3 rawGeoN = vec3(0.0);
+    if (lenX > 1e-7 && lenY > 1e-7 && max(lenX, lenY) < edgeThresh) {
+        rawGeoN = cross(dPx / lenX, dPy / lenY);
+    } else {
+        vec2 texel = 1.0 / max(vec2(viewWidth, viewHeight), vec2(1.0));
+        vec2 uvL = clamp(uv - vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uvR = clamp(uv + vec2(texel.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uvD = clamp(uv - vec2(0.0, texel.y), vec2(0.0), vec2(1.0));
+        vec2 uvU = clamp(uv + vec2(0.0, texel.y), vec2(0.0), vec2(1.0));
+        float dL = texture(depthtex0, uvL).r;
+        float dR = texture(depthtex0, uvR).r;
+        float dD = texture(depthtex0, uvD).r;
+        float dU = texture(depthtex0, uvU).r;
+        vec3 dx = (abs(dR - depth) < abs(dL - depth))
+            ? (reconstructPlayerPos(uvR, dR) - playerPos)
+            : (playerPos - reconstructPlayerPos(uvL, dL));
+        vec3 dy = (abs(dU - depth) < abs(dD - depth))
+            ? (reconstructPlayerPos(uvU, dU) - playerPos)
+            : (playerPos - reconstructPlayerPos(uvD, dD));
+        float ldx = length(dx);
+        float ldy = length(dy);
+        if (ldx > 1e-7 && ldy > 1e-7 && max(ldx, ldy) < edgeThresh * 1.6) {
+            rawGeoN = cross(dx / ldx, dy / ldy);
+        }
+    }
+    float geoLen = length(rawGeoN);
+    if (geoLen > 1e-5) {
+        vec3 gN = rawGeoN / geoLen;
+        if (dot(gN, viewDirWorld) < 0.0) gN = -gN;
+        return gN;
+    }
+    return fallbackNormal;
+}
+
 // ステンドグラス色付き透過シャドウ対応・最適化8タップ回転PCF！
-vec3 getColoredSoftShadow(vec3 playerPos, vec3 worldNormal, float NdotL, bool isFoliage, float ign) {
+vec3 getColoredSoftShadow(vec3 playerPos, vec3 geoNormal, float geoNdotL, bool isFoliage, float skyLight, float ign) {
+    float skyFallback = smoothstep(0.05, 0.25, skyLight);
     float distXZ = length(playerPos.xz);
     float distFade = 1.0 - smoothstep(shadowDistance * 0.80, shadowDistance * 0.98, distXZ);
-    if (distFade <= 0.001) return vec3(1.0);
+    if (distFade <= 0.001) return vec3(skyFallback);
 
-    vec4 rawClip = shadowProjection * (shadowModelView * vec4(playerPos, 1.0));
-    float dfEstimate = length(rawClip.xy) * 0.85 + 0.15;
+    vec3 sView = (shadowModelView * vec4(playerPos, 1.0)).xyz;
+    vec2 rawXY = (shadowProjection * vec4(sView, 1.0)).xy;
+    float dfEstimate = length(rawXY) * 0.85 + 0.15;
     float biasScale = mix(0.65, 2.2, clamp(dfEstimate, 0.15, 1.2));
 
-    float normalBias = (isFoliage ? 0.032 : (0.052 + 0.078 * (1.0 - max(NdotL, 0.0)))) * biasScale;
-    vec3 biasedPos = playerPos + worldNormal * normalBias;
+    float indoorBiasScale = mix(0.68, 1.0, skyFallback);
+    float normalBias = (isFoliage ? 0.032 : (0.048 + 0.072 * (1.0 - max(geoNdotL, 0.0)))) * biasScale * indoorBiasScale;
+    sView += mat3(shadowModelView) * geoNormal * normalBias;
 
-    vec4 shadowClipPos = shadowProjection * (shadowModelView * vec4(biasedPos, 1.0));
+    vec4 shadowClipPos = shadowProjection * vec4(sView, 1.0);
     shadowClipPos.z -= (isFoliage ? 0.0013 : 0.00085) * biasScale;
     float distortFactor;
     shadowClipPos.xyz = distortShadowClipPos(shadowClipPos.xyz, distortFactor);
     vec3 sc = shadowClipPos.xyz * 0.5 + 0.5;
 
-    if (sc.x < 0.001 || sc.x > 0.999 || sc.y < 0.001 || sc.y > 0.999 || sc.z > 1.0) {
-        return vec3(1.0);
+    if (sc.x < 0.001 || sc.x > 0.999 || sc.y < 0.001 || sc.y > 0.999 || sc.z < 0.0 || sc.z > 1.0) {
+        return vec3(skyFallback);
     }
 
     float angle = ign * 6.2831853;
@@ -709,7 +763,9 @@ vec3 getColoredSoftShadow(vec3 playerPos, vec3 worldNormal, float NdotL, bool is
     for (int i = 0; i < 8; i++) {
         vec2 suv = clamp(sc.xy + rot * POISSON_8[i] * radius, 0.0, 1.0);
         float d0 = texture(shadowtex0, suv).r;
-        if (sc.z <= d0) {
+        if (d0 >= 0.9999) {
+            litSum += vec3(skyFallback);
+        } else if (sc.z <= d0) {
             // 直射日光！
             litSum += vec3(1.0);
         } else {
@@ -732,7 +788,7 @@ vec3 getColoredSoftShadow(vec3 playerPos, vec3 worldNormal, float NdotL, bool is
     }
     litSum *= 0.125;
 
-    return mix(vec3(1.0), litSum, distFade);
+    return mix(vec3(skyFallback), litSum, distFade);
 }
 
 float computeContactShadow(vec3 viewPos, vec3 viewNormal, vec3 viewLightDir, float geomDist, float ign) {
@@ -740,10 +796,11 @@ float computeContactShadow(vec3 viewPos, vec3 viewNormal, vec3 viewLightDir, flo
         return 1.0;
     #else
         if (geomDist > 30.0) return 1.0;
-        const int CS_STEPS = 8;
+        const int CS_STEPS = 6;
         float rayLen = clamp(0.18 + geomDist * 0.012, 0.18, 0.55);
         float stepLen = rayLen / float(CS_STEPS);
-        float bias = 0.016 + geomDist * 0.0022;
+        float viewCos = max(dot(viewNormal, safeNormalize(-viewPos)), 0.15);
+        float bias = (0.016 + geomDist * 0.0022) / max(viewCos, 0.35);
         vec3 rayOrigin = viewPos + viewNormal * bias;
         float thickness = 0.16 + geomDist * 0.010;
 
@@ -752,7 +809,7 @@ float computeContactShadow(vec3 viewPos, vec3 viewNormal, vec3 viewLightDir, flo
             float stepT = (float(i) + 0.35 + 0.65 * ign) / float(CS_STEPS);
             vec3 samplePos = rayOrigin + viewLightDir * (stepT * rayLen);
             vec4 proj = gbufferProjection * vec4(samplePos, 1.0);
-            if (abs(proj.w) < 1e-5) continue;
+            if (proj.w <= 0.001) break;
             vec2 sampleUV = (proj.xy / proj.w) * 0.5 + 0.5;
             if (sampleUV.x < 0.002 || sampleUV.x > 0.998 || sampleUV.y < 0.002 || sampleUV.y > 0.998) break;
 
@@ -907,29 +964,39 @@ void main() {
     float worldFootprint = clamp(geomDist * (1.8 / max(viewHeight, 1.0)), 0.001, 1.0);
     vec3 viewDirWorld = safeNormalize(-playerPos);
 
+    vec3 geoNormalRaw = computeGeoNormal(texcoord, depth, playerPos, viewDirWorld, worldNormal, geomDist);
+    vec3 geoNormal = isHand ? worldNormal : geoNormalRaw;
+    float geoNdotL = dot(geoNormal, lightDir);
+    float geoLitMask = isFoliage ? 1.0 : smoothstep(0.0, 0.05, geoNdotL);
+
     float NdotL = dot(worldNormal, lightDir);
-    float diffuse = max(NdotL, 0.0);
+    float diffuse = max(NdotL, 0.0) * geoLitMask;
+
+    vec3 shadow = vec3(0.0);
+    if (isHand) {
+        if (skyLight > 0.04) {
+            shadow = vec3(smoothstep(0.4, 0.95, skyLight));
+        }
+    } else if (diffuse > 0.0 || isFoliage) {
+        shadow = getColoredSoftShadow(playerPos, geoNormal, geoNdotL, isFoliage, skyLight, ign);
+    }
 
     float cloudCover = 0.0;
-    float cloudShad = getCloudShadow(isHand ? cameraPosition : worldPos, lightDir, rainStrength, thunderStrength, cloudCover);
-
-    vec3 shadow = vec3(1.0);
-    if (isHand) {
-        shadow = vec3(smoothstep(0.4, 0.95, skyLight) * cloudShad);
-    } else if (diffuse > 0.0 || isFoliage) {
-        shadow = getColoredSoftShadow(playerPos, worldNormal, NdotL, isFoliage, ign) * cloudShad;
-    } else {
-        shadow = vec3(0.0);
+    float cloudShad = 1.0;
+    if (skyLight > 0.04 || max(shadow.r, max(shadow.g, shadow.b)) > 0.005) {
+        cloudShad = getCloudShadow(isHand ? cameraPosition : worldPos, lightDir, rainStrength, thunderStrength, cloudCover);
+        shadow *= cloudShad;
     }
-    vec3 viewNormal = safeNormalize(mat3(gbufferModelView) * worldNormal);
+
+    vec3 geoViewNormal = safeNormalize(mat3(gbufferModelView) * geoNormal);
     #ifdef ENABLE_CONTACT_SHADOWS
         if (!isHand && !isFoliage && diffuse > 0.03 && geomDist < 30.0 && max(shadow.r, max(shadow.g, shadow.b)) > 0.01) {
             vec3 viewLightDir = safeNormalize(mat3(gbufferModelView) * lightDir);
-            float cShad = computeContactShadow(viewPos, viewNormal, viewLightDir, geomDist, ign);
-            shadow *= mix(1.0, cShad, 0.78);
+            float cShad = computeContactShadow(viewPos, geoViewNormal, viewLightDir, geomDist, ign);
+            float cWeight = mix(0.95, 0.78, smoothstep(0.05, 0.25, skyLight));
+            shadow *= mix(1.0, cShad, cWeight);
         }
     #endif
-    shadow *= smoothstep(0.05, 0.25, skyLight);
 
     #if AO_QUALITY > 0
         float rawAO = texture(aoOutTex, texcoord).r;
@@ -970,7 +1037,7 @@ void main() {
     #endif
 
     #if AURORA_MODE > 0
-        float auGroundMask = (AURORA_MODE == 2) ? 1.0 : step(1.5, biome_precipitation);
+        float auGroundMask = getAuroraBiomeMask();
         skyAmbient += vec3(0.03, 0.12, 0.09) * nightFactor * auGroundMask * (1.0 - rainStrength);
     #endif
 
@@ -995,21 +1062,22 @@ void main() {
     vec3 ambientLight = ((skyAmbient + boltAmbient) * pow(skyLight, 1.35) + caveAmbient) * hemi * ao;
 
     vec3 voxelGrad = vec3(0.0);
-    bool needBlockGrad = (!isHand && !isFoliage && !isEmissive && blockLight > 0.02);
+    float blockGradFade = 1.0 - smoothstep(26.0, 42.0, geomDist);
+    bool needBlockGrad = (!isHand && !isFoliage && !isEmissive && blockLight > 0.02 && blockGradFade > 0.005);
     vec3 placedLightTint = isHand
         ? getVoxelBlockLightTint(cameraPosition, vec3(0.0, 1.0, 0.0), false, voxelGrad)
-        : getVoxelBlockLightTint(worldPos, worldNormal, needBlockGrad, voxelGrad);
+        : getVoxelBlockLightTint(worldPos, geoNormal, needBlockGrad, voxelGrad);
 
-    vec3 blockLightDir = worldNormal;
+    vec3 blockLightDir = geoNormal;
     float blockDirConf = 0.0;
     float blockDiff = 1.0;
     #ifdef ENABLE_BLOCKLIGHT_PBR
         if (needBlockGrad) {
             float voxLen = length(voxelGrad);
-            float voxStrength = smoothstep(0.004, 0.045, voxLen);
+            float voxStrength = smoothstep(0.004, 0.045, voxLen) * blockGradFade;
             if (voxStrength > 0.001) {
                 vec3 voxDir = safeNormalize(voxelGrad);
-                blockLightDir = safeNormalize(voxDir * 0.90 + worldNormal * 0.18);
+                blockLightDir = safeNormalize(voxDir * 0.90 + geoNormal * 0.18);
                 blockDirConf = voxStrength;
                 float NdotBL = max(dot(worldNormal, blockLightDir), 0.0);
                 blockDiff = mix(1.0, 0.42 + 0.78 * NdotBL, voxStrength);
@@ -1060,12 +1128,13 @@ void main() {
         if (pbrSmooth > 0.05 || isMetal) {
             float directSpecWeight = isMetal ? 0.85 : (0.12 + 0.78 * glossCurve);
             vec3 ggxSpec = evalGGXSpecular(worldNormal, viewDirWorld, lightDir, roughness, F0);
-            finalColor += directColor * ggxSpec * shadow * directSpecWeight;
+            finalColor += directColor * ggxSpec * shadow * directSpecWeight * geoLitMask;
 
             #ifdef ENABLE_BLOCKLIGHT_PBR
-                if (!isEmissive && blockLight > 0.03) {
+                if (!isEmissive && blockLight > 0.03 && blockDirConf > 0.005) {
+                    float blockGeoMask = smoothstep(-0.08, 0.15, dot(geoNormal, blockLightDir));
                     vec3 blockGGX = evalGGXSpecular(worldNormal, viewDirWorld, blockLightDir, roughness, F0);
-                    finalColor += placedBaseLight * blockGGX * directSpecWeight * (0.42 + 0.58 * blockDirConf) * 0.65;
+                    finalColor += placedBaseLight * blockGGX * directSpecWeight * smoothstep(0.0, 0.35, blockDirConf) * blockGeoMask * 0.65;
                 }
                 if (!isHand && (handRawLight.r + handRawLight.g + handRawLight.b) > 0.001) {
                     vec3 handGGX = evalGGXSpecular(worldNormal, viewDirWorld, handLightDir, roughness, F0);
@@ -1087,7 +1156,7 @@ void main() {
             vec3 halfVec = safeNormalize(lightDir + viewDirWorld);
             float shininess = mix(48.0, 260.0, wetSurface * 0.5);
             float spec = pow(max(dot(worldNormal, halfVec), 0.0), shininess) * skyLight;
-            finalColor += directColor * shadow * spec * wetSurface * 0.22 * mix(0.35, 1.0, dayFactor);
+            finalColor += directColor * shadow * spec * wetSurface * 0.22 * mix(0.35, 1.0, dayFactor) * geoLitMask;
 
             #ifdef ENABLE_BLOCKLIGHT_PBR
                 if (!isEmissive && blockLight > 0.03) {
@@ -1121,7 +1190,7 @@ void main() {
                     if (bead1 > 0.01) {
                         vec3 cN = safeNormalize(worldNormal + (r1 * 2.0 - 1.0) * 0.55);
                         vec3 hSun = safeNormalize(lightDir + viewDirWorld);
-                        spLight += directColor * shadow * pow(max(dot(cN, hSun), 0.0), 32.0) * bead1 * 1.45;
+                        spLight += directColor * shadow * pow(max(dot(cN, hSun), 0.0), 32.0) * bead1 * 1.45 * geoLitMask;
                         if (blockLight > 0.04) {
                             vec3 hBlk = safeNormalize(blockLightDir + viewDirWorld);
                             spLight += placedBaseLight * pow(max(dot(cN, hBlk), 0.0), 28.0) * bead1 * 0.85;
@@ -1144,7 +1213,7 @@ void main() {
                         if (bead2 > 0.01) {
                             vec3 cN2 = safeNormalize(worldNormal + (r2 * 2.0 - 1.0) * 0.60);
                             vec3 hSun2 = safeNormalize(lightDir + viewDirWorld);
-                            spLight += directColor * shadow * pow(max(dot(cN2, hSun2), 0.0), 36.0) * bead2 * 1.25;
+                            spLight += directColor * shadow * pow(max(dot(cN2, hSun2), 0.0), 36.0) * bead2 * 1.25 * geoLitMask;
                         }
                     }
                 }

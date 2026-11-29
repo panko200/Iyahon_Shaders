@@ -10,7 +10,7 @@ uniform float alphaTestRef;
 uniform float frameTimeCounter;
 uniform float rainStrength;
 uniform float thunderStrength;
-uniform float biome_precipitation;
+uniform int biome_precipitation;
 uniform vec4 lightningBoltPosition;
 uniform int heldItemId;
 uniform int heldItemId2;
@@ -39,12 +39,12 @@ vec3 getWeatherVoxelTint(vec3 wPos) {
         return defaultTint;
     #else
         vec3 vPosF = worldToVoxelPosF(wPos, cameraPosition);
-        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(63.0)))) {
-            vec3 vRGB = texture(voxelLightBTex, vPosF / 64.0).rgb;
+        if (all(greaterThan(vPosF, vec3(1.0))) && all(lessThan(vPosF, vec3(VOXEL_SIZE_F - 1.0)))) {
+            vec3 vRGB = texture(voxelLightBTex, vPosF / VOXEL_SIZE_F).rgb;
             float vPeak = max(vRGB.r, max(vRGB.g, vRGB.b));
             if (vPeak > 0.002) {
                 vec3 normCol = vRGB / vPeak;
-                float edgeFade = 1.0 - smoothstep(24.0, 30.8, length(vPosF - vec3(32.0)));
+                float edgeFade = 1.0 - smoothstep(VOXEL_HALF_F - 8.0, VOXEL_HALF_F - 1.2, length(vPosF - vec3(VOXEL_HALF_F)));
                 float blend = smoothstep(0.002, 0.04, vPeak) * edgeFade;
                 return mix(defaultTint, normCol, blend);
             }
@@ -66,7 +66,7 @@ bool detectSnowTexture() {
         }
     }
     if (whiteSum + blueSum > 0.01) return whiteSum > blueSum;
-    return (biome_precipitation > 1.5);
+    return (biome_precipitation == 2);
 }
 
 void main() {

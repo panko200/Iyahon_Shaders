@@ -81,7 +81,7 @@ void main() {
                     if (dist > 1e-5 && dist < effWorldRadius) {
                         float ndotv = dot(geomN, v);
                         if (ndotv > bias) {
-                            float elev = max(ndotv / dist - 0.06, 0.0);
+                            float elev = max((ndotv - bias) / dist - 0.06, 0.0);
                             float rFall = (1.0 - rFrac * rFrac) * (1.0 - smoothstep(effWorldRadius * 0.25, effWorldRadius, dist));
                             float rangeAtten = smoothstep(effWorldRadius * 1.30, effWorldRadius * 0.45, max(depthC - dS, 0.0));
                             occ += elev * rFall * rangeAtten;
